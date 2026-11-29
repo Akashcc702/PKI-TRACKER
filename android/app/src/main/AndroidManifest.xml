@@ -34,7 +34,7 @@
 
         <receiver
             android:name=".AlarmReceiver"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="com.akashcc.discipline.ACTION_ALARM" />
             </intent-filter>
