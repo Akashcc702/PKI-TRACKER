@@ -1412,17 +1412,16 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .top-right { gap: 6px; flex-shrink: 0; }
-  .week-controls { gap: 4px; flex-shrink: 1; }
-  .week-btn { width: 28px; height: 28px; font-size: 11px; }
-  .week-range { min-width: 80px; font-size: 9px; white-space: nowrap; }
-  .today-btn { padding: 4px 7px; font-size: 8.5px; }
+  #cloud-sync-badge { display: none !important; }
+  .top-right { gap: 4px; display: flex; align-items: center; flex-shrink: 0; }
+  .week-controls { gap: 3px; display: flex; align-items: center; flex-shrink: 1; }
+  .week-btn { width: 26px; height: 26px; font-size: 10px; }
+  .week-range { max-width: 125px; min-width: unset; font-size: 8.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .today-btn { padding: 4px 6px; font-size: 8px; }
   .export-btn { display: none !important; }
-  .sound-menu-wrapper { flex-shrink: 0; }
+  .sound-menu-wrapper { flex-shrink: 0; margin-left: 4px; }
   .sound-menu-btn { width: 32px; height: 32px; flex-shrink: 0; }
   .sound-dropdown-menu { width: 280px; max-width: calc(100vw - 24px); right: 0; }
-  #cloud-sync-badge { padding: 4px 8px !important; flex-shrink: 0; }
-  #cloud-sync-badge .hide-mobile { display: none !important; }
 
   /* Scores */
   .score-strip { grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
