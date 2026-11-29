@@ -15,8 +15,11 @@ android {
     }
 
     signingConfigs {
-        debug {
-            // Android SDK provides standard debug keystore
+        release {
+            storeFile file('discipline.keystore')
+            storePassword 'discipline123'
+            keyAlias 'discipline'
+            keyPassword 'discipline123'
         }
     }
 
@@ -24,10 +27,10 @@ android {
         release {
             minifyEnabled false
             shrinkResources false
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
         }
         debug {
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
         }
     }
 
