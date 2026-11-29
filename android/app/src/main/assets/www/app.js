@@ -46,6 +46,16 @@ const DAY_FULL  = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','
 const STATUS_CYCLE =  ['none','green','amber','red'];
 const STATUS_ICONS = { none:'·', green:'✓', amber:'~', red:'✗' };
 
+function escapeHtml(str) {
+  if (str == null) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 // ── LEVELS (Up to Level 100) ─────────────────────────
 const LEVELS = [];
 for (let i = 1; i <= 100; i++) {
