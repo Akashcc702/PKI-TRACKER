@@ -1911,7 +1911,8 @@ function toggleSidebar() {
   if (overlay) overlay.classList.toggle('active');
 }
 
-function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+function showModal(id) { const m = document.getElementById(id); if (m) m.classList.add('show'); }
+function closeModal(id) { const m = document.getElementById(id); if (m) m.classList.remove('show'); }
 
 // ── HABIT COMPLETION CHECKER FOR SMART ALARMS ────────
 function checkAndNotifyHabitsCompletion() {
@@ -1942,16 +1943,23 @@ const DEFAULT_TIMETABLE_SLOTS = [
 
 let timeTableSlots = load('ddt_timetable_slots', DEFAULT_TIMETABLE_SLOTS);
 let draggedHabit = null;
+let activeSlotIdForPicker = null;
+let touchDragAvatar = null;
+let touchDraggedData = null;
 
 function renderTimeTable() {
   const tray = document.getElementById('habits-drag-tray');
   const list = document.getElementById('timetable-slots-list');
   if (!tray || !list) return;
 
-  // 1. Render Habits Drag Tray
+  // 1. Render Habits Drag Tray (with touch + desktop drag + click hint)
   tray.innerHTML = habits.map((h, i) => `
-    <div class="habit-drag-chip" draggable="true" 
-         ondragstart="onHabitDragStart(event, '${h.id}', '${encodeURIComponent(h.name)}', ${i + 1}, ${h.pts})">
+    <div class="habit-drag-chip" draggable="true"
+         onclick="onHabitChipClick('${h.id}', '${encodeURIComponent(h.name)}', ${i + 1}, ${h.pts})"
+         ondragstart="onHabitDragStart(event, '${h.id}', '${encodeURIComponent(h.name)}', ${i + 1}, ${h.pts})"
+         ontouchstart="onHabitTouchStart(event, '${h.id}', '${encodeURIComponent(h.name)}', ${i + 1}, ${h.pts})"
+         ontouchmove="onHabitTouchMove(event)"
+         ontouchend="onHabitTouchEnd(event)">
       <span class="habit-drag-num">@${i + 1}</span>
       <span>${escapeHtml(h.name)}</span>
       <span style="font-size:9.5px;color:var(--accent2);opacity:0.85">[${h.pts}p]</span>
@@ -1959,7 +1967,9 @@ function renderTimeTable() {
   `).join('');
 
   // 2. Render Time Table Slots
-  list.innerHTML = timeTableSlots.map((slot, index) => `
+  list.innerHTML = timeTableSlots.map((slot, index) => {
+    const isLinked = Boolean(slot.habitTag || slot.habitId);
+    return `
     <div class="timetable-slot-card" id="card-${slot.id}"
          ondragover="onSlotDragOver(event, '${slot.id}')"
          ondragleave="onSlotDragLeave(event, '${slot.id}')"
@@ -1967,33 +1977,48 @@ function renderTimeTable() {
       
       <div class="slot-time-group">
         <input type="time" class="slot-time-input" value="${slot.startTime}" 
-               onchange="updateSlotField('${slot.id}', 'startTime', this.value)">
+               onchange="updateSlotField('${slot.id}', 'startTime', this.value, false)">
         <span style="color:var(--text3)">to</span>
         <input type="time" class="slot-time-input" value="${slot.endTime}" 
-               onchange="updateSlotField('${slot.id}', 'endTime', this.value)">
+               onchange="updateSlotField('${slot.id}', 'endTime', this.value, false)">
       </div>
 
       <div class="slot-content-group">
         <input type="text" class="slot-title-input" id="input-${slot.id}"
-               value="${escapeHtml(slot.title)}" placeholder="Type activity or @1, @2 for habits..."
+               value="${escapeHtml(slot.title)}" placeholder="Activity title or type @1, @2..."
                oninput="onSlotTitleInput(event, '${slot.id}')"
                onblur="onSlotInputBlur('${slot.id}')"
                autocomplete="off">
         
         <div class="at-suggest-popup" id="suggest-${slot.id}">
           ${habits.map((h, i) => `
-            <div class="at-suggest-item" onmousedown="insertHabitIntoSlot('${slot.id}', '${escapeHtml(h.name)}', '${h.id}', ${i + 1}, ${h.pts})">
+            <div class="at-suggest-item" onpointerdown="event.preventDefault(); selectHabitFromSuggest('${slot.id}', '${escapeHtml(h.name)}', '${h.id}', ${i + 1}, ${h.pts})">
               <span><b>@${i + 1}</b> ${escapeHtml(h.name)}</span>
               <span style="color:var(--accent2)">${h.pts} pts</span>
             </div>
           `).join('')}
         </div>
 
-        ${slot.habitTag ? `<div class="slot-tag-badge"><i class="fa-solid fa-link"></i> Linked: <b>${escapeHtml(slot.habitTag)}</b></div>` : ''}
+        <div class="slot-habit-row" id="habit-row-${slot.id}">
+          ${isLinked ? `
+            <div class="slot-linked-pill">
+              <i class="fa-solid fa-link"></i>
+              <span>${escapeHtml(slot.habitTag || 'Linked Habit')}</span>
+              <button type="button" class="slot-unlink-btn" onclick="unlinkHabitFromSlot('${slot.id}')" title="Unlink habit">&times;</button>
+            </div>
+            <button type="button" class="slot-pick-habit-btn" style="border-style:solid;padding:2px 8px;font-size:10.5px" onclick="openHabitPickerModal('${slot.id}')">
+              <i class="fa-solid fa-pencil"></i> Change
+            </button>
+          ` : `
+            <button type="button" class="slot-pick-habit-btn" onclick="openHabitPickerModal('${slot.id}')">
+              <i class="fa-solid fa-plus-circle"></i> Link Habit
+            </button>
+          `}
+        </div>
       </div>
 
       <div class="slot-actions-group">
-        <select class="slot-lead-select" onchange="updateSlotField('${slot.id}', 'leadMinutes', Number(this.value))">
+        <select class="slot-lead-select" onchange="updateSlotField('${slot.id}', 'leadMinutes', Number(this.value), false)">
           <option value="0" ${slot.leadMinutes === 0 ? 'selected' : ''}>At start time</option>
           <option value="5" ${slot.leadMinutes === 5 ? 'selected' : ''}>5m before</option>
           <option value="10" ${slot.leadMinutes === 10 ? 'selected' : ''}>10m before</option>
@@ -2001,7 +2026,7 @@ function renderTimeTable() {
         </select>
 
         <label class="switch-toggle" title="Toggle slot reminder">
-          <input type="checkbox" ${slot.reminder ? 'checked' : ''} onchange="updateSlotField('${slot.id}', 'reminder', this.checked)">
+          <input type="checkbox" ${slot.reminder ? 'checked' : ''} onchange="updateSlotField('${slot.id}', 'reminder', this.checked, false)">
           <span class="toggle-slider"></span>
         </label>
 
@@ -2010,9 +2035,109 @@ function renderTimeTable() {
         </button>
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
+// ── Habit Picker Modal (1-Tap for Mobile) ─────────────────────────
+function openHabitPickerModal(slotId) {
+  activeSlotIdForPicker = slotId;
+  const list = document.getElementById('habit-picker-list');
+  if (!list) return;
+
+  list.innerHTML = habits.map((h, i) => `
+    <div class="habit-picker-item" onclick="onPickHabitForSlot('${slotId}', '${h.id}', '${encodeURIComponent(h.name)}', ${i + 1}, ${h.pts})">
+      <span class="picker-num">@${i + 1}</span>
+      <div class="picker-info">
+        <div class="picker-name">${escapeHtml(h.name)}</div>
+        <div class="picker-pts">${h.pts} points · ${escapeHtml(h.category || 'Habit')}</div>
+      </div>
+      <i class="fa-solid fa-chevron-right" style="color:var(--text3);font-size:11px"></i>
+    </div>
+  `).join('');
+
+  showModal('habit-picker-modal');
+}
+
+function onPickHabitForSlot(slotId, habitId, encName, num, pts) {
+  const name = decodeURIComponent(encName);
+  const slot = timeTableSlots.find(s => s.id === slotId);
+  if (slot) {
+    slot.title = name;
+    slot.habitId = habitId;
+    slot.habitTag = `Habit #${num} [${pts} pts]`;
+    saveTimeTable();
+    saveAndSyncTimeTable(false);
+    renderTimeTable();
+    showToast(`🎯 Habit "${name}" linked to slot!`);
+  }
+  closeModal('habit-picker-modal');
+}
+
+function unlinkHabitFromSlot(slotId) {
+  const slot = timeTableSlots.find(s => s.id === slotId);
+  if (slot) {
+    slot.habitId = '';
+    slot.habitTag = '';
+    saveTimeTable();
+    saveAndSyncTimeTable(false);
+    renderTimeTable();
+    showToast('Unlinked habit from slot');
+  }
+}
+
+function onHabitChipClick(id, encName, num, pts) {
+  const name = decodeURIComponent(encName);
+  showToast(`💡 Tip: Tap "+ Link Habit" on any slot, or type @${num} in activity!`);
+}
+
+// ── Touch Drag and Drop for Mobile Touchscreens ──────────────────
+function onHabitTouchStart(e, id, encName, num, pts) {
+  const touch = e.touches[0];
+  touchDraggedData = { id, name: decodeURIComponent(encName), num, pts };
+
+  if (!touchDragAvatar) {
+    touchDragAvatar = document.createElement('div');
+    touchDragAvatar.className = 'touch-drag-avatar';
+    document.body.appendChild(touchDragAvatar);
+  }
+  touchDragAvatar.textContent = `🎯 @${num} ${touchDraggedData.name}`;
+  touchDragAvatar.style.left = `${touch.clientX}px`;
+  touchDragAvatar.style.top = `${touch.clientY}px`;
+  touchDragAvatar.style.display = 'block';
+}
+
+function onHabitTouchMove(e) {
+  if (!touchDragAvatar || !touchDraggedData) return;
+  const touch = e.touches[0];
+  touchDragAvatar.style.left = `${touch.clientX}px`;
+  touchDragAvatar.style.top = `${touch.clientY}px`;
+
+  // Highlight slot under finger
+  const el = document.elementFromPoint(touch.clientX, touch.clientY);
+  const card = el ? el.closest('.timetable-slot-card') : null;
+  document.querySelectorAll('.timetable-slot-card').forEach(c => c.classList.remove('drag-over'));
+  if (card) card.classList.add('drag-over');
+}
+
+function onHabitTouchEnd(e) {
+  if (touchDragAvatar) {
+    touchDragAvatar.style.display = 'none';
+  }
+  const touch = e.changedTouches ? e.changedTouches[0] : null;
+  if (touch && touchDraggedData) {
+    const el = document.elementFromPoint(touch.clientX, touch.clientY);
+    const card = el ? el.closest('.timetable-slot-card') : null;
+    if (card) {
+      const slotId = card.id.replace('card-', '');
+      insertHabitIntoSlot(slotId, touchDraggedData.name, touchDraggedData.id, touchDraggedData.num, touchDraggedData.pts);
+    }
+  }
+  document.querySelectorAll('.timetable-slot-card').forEach(c => c.classList.remove('drag-over'));
+  touchDraggedData = null;
+}
+
+// ── Desktop Drag and Drop ─────────────────────────────────────────
 function onHabitDragStart(e, id, encName, num, pts) {
   draggedHabit = { id, name: decodeURIComponent(encName), num, pts };
   try {
@@ -2042,17 +2167,10 @@ function onSlotDrop(e, slotId) {
   }
   if (!data) return;
 
-  const slot = timeTableSlots.find(s => s.id === slotId);
-  if (slot) {
-    slot.title = `${data.name}`;
-    slot.habitId = data.id;
-    slot.habitTag = `Habit #${data.num} [${data.pts} pts]`;
-    saveTimeTable();
-    renderTimeTable();
-    showToast(`🎯 Habit "${data.name}" linked to slot!`);
-  }
+  insertHabitIntoSlot(slotId, data.name, data.id, data.num, data.pts);
 }
 
+// ── Keyboard @ Autocompletion Engine ──────────────────────────────
 function onSlotTitleInput(e, slotId) {
   const input = e.target;
   const val = input.value;
@@ -2066,7 +2184,7 @@ function onSlotTitleInput(e, slotId) {
       const h = habits[habitIndex];
       const replaced = val.replace(/@\d+/, `${h.name}`);
       input.value = replaced;
-      insertHabitIntoSlot(slotId, replaced, h.id, habitIndex + 1, h.pts);
+      selectHabitSuggestion(slotId, h.name, h.id, habitIndex + 1, h.pts, false);
       if (popup) popup.classList.remove('show');
       return;
     }
@@ -2084,11 +2202,52 @@ function onSlotTitleInput(e, slotId) {
   updateSlotField(slotId, 'title', input.value, false);
 }
 
+function selectHabitFromSuggest(slotId, name, habitId, num, pts) {
+  const input = document.getElementById(`input-${slotId}`);
+  if (input) {
+    input.value = name;
+  }
+  selectHabitSuggestion(slotId, name, habitId, num, pts, true);
+  const popup = document.getElementById(`suggest-${slotId}`);
+  if (popup) popup.classList.remove('show');
+}
+
+function selectHabitSuggestion(slotId, title, habitId, num, pts, reRender = true) {
+  const slot = timeTableSlots.find(s => s.id === slotId);
+  if (slot) {
+    slot.title = title;
+    slot.habitId = habitId;
+    slot.habitTag = `Habit #${num} [${pts} pts]`;
+    saveTimeTable();
+    saveAndSyncTimeTable(false);
+
+    if (reRender) {
+      renderTimeTable();
+    } else {
+      // Just update badge row without losing input focus
+      const habitRow = document.getElementById(`habit-row-${slotId}`);
+      if (habitRow) {
+        habitRow.innerHTML = `
+          <div class="slot-linked-pill">
+            <i class="fa-solid fa-link"></i>
+            <span>${escapeHtml(slot.habitTag)}</span>
+            <button type="button" class="slot-unlink-btn" onclick="unlinkHabitFromSlot('${slot.id}')">&times;</button>
+          </div>
+          <button type="button" class="slot-pick-habit-btn" style="border-style:solid;padding:2px 8px;font-size:10.5px" onclick="openHabitPickerModal('${slot.id}')">
+            <i class="fa-solid fa-pencil"></i> Change
+          </button>
+        `;
+      }
+    }
+    showToast(`🎯 Habit "${title}" linked!`);
+  }
+}
+
 function onSlotInputBlur(slotId) {
   setTimeout(() => {
     const popup = document.getElementById(`suggest-${slotId}`);
     if (popup) popup.classList.remove('show');
-  }, 200);
+  }, 250);
 }
 
 function insertHabitIntoSlot(slotId, title, habitId, num, pts) {
@@ -2098,8 +2257,9 @@ function insertHabitIntoSlot(slotId, title, habitId, num, pts) {
     slot.habitId = habitId;
     slot.habitTag = `Habit #${num} [${pts} pts]`;
     saveTimeTable();
+    saveAndSyncTimeTable(false);
     renderTimeTable();
-    showToast(`✅ "${title}" linked to schedule!`);
+    showToast(`🎯 Linked: "${title}"`);
   }
 }
 
@@ -2116,6 +2276,7 @@ function addTimeSlot() {
     reminder: true
   });
   saveTimeTable();
+  saveAndSyncTimeTable(false);
   renderTimeTable();
   showToast('➕ New Time Slot added!');
 }
@@ -2123,15 +2284,17 @@ function addTimeSlot() {
 function deleteTimeSlot(slotId) {
   timeTableSlots = timeTableSlots.filter(s => s.id !== slotId);
   saveTimeTable();
+  saveAndSyncTimeTable(false);
   renderTimeTable();
   showToast('🗑️ Slot removed');
 }
 
-function updateSlotField(slotId, field, val, shouldReRender = true) {
+function updateSlotField(slotId, field, val, shouldReRender = false) {
   const slot = timeTableSlots.find(s => s.id === slotId);
   if (slot) {
     slot[field] = val;
     saveTimeTable();
+    saveAndSyncTimeTable(false);
     if (shouldReRender) renderTimeTable();
   }
 }
@@ -2317,6 +2480,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     closeModal('report-modal');
     closeModal('share-modal');
+    closeModal('habit-picker-modal');
     closeAchPopup();
     closeLevelUpPopup();
     closeNotePopup();
@@ -2324,6 +2488,13 @@ document.addEventListener('keydown', e => {
     const overlay = document.getElementById('sidebar-overlay');
     if (sb) sb.classList.remove('open');
     if (overlay) overlay.classList.remove('active');
+  }
+});
+
+// Close modal when tapping outside content
+document.addEventListener('click', e => {
+  if (e.target && e.target.classList && e.target.classList.contains('modal') && e.target.classList.contains('show')) {
+    e.target.classList.remove('show');
   }
 
   if (activeTab === 'tracker' || activeTab === 'tasks') {

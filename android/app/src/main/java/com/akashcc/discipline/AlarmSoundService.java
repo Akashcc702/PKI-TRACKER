@@ -7,25 +7,32 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.media.MediaPlayer;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.media.ToneGenerator;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.speech.tts.TextToSpeech;
+import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 import java.util.Locale;
 
 public class AlarmSoundService extends Service implements TextToSpeech.OnInitListener {
-    public static final String CHANNEL_ID = "daily_discipline_alarm_channel";
+    private static final String TAG = "AlarmSoundService";
+    public static final String CHANNEL_ID = "daily_discipline_alarm_channel_v3";
+    public static final int NOTIFICATION_ID = 1001;
+
     public static final String ACTION_START_ALARM = "com.akashcc.discipline.ACTION_START_ALARM";
     public static final String ACTION_STOP_ALARM = "com.akashcc.discipline.ACTION_STOP_ALARM";
 
@@ -34,8 +41,9 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
     public static final String EXTRA_ALARM_MESSAGE = "alarm_message";
     public static final String EXTRA_SOUND_TYPE = "sound_type";
 
-    private static boolean isRinging = false;
-    private Ringtone ringtone;
+    private static volatile boolean isRinging = false;
+    private MediaPlayer mediaPlayer;
+    private Ringtone fallbackRingtone;
     private Vibrator vibrator;
     private ToneGenerator toneGenerator;
     private TextToSpeech tts;
@@ -44,6 +52,8 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
     private String ttsMessage = null;
     private Thread soundLoopThread;
     private volatile boolean shouldRunSoundLoop = false;
+    private final Handler autoStopHandler = new Handler(Looper.getMainLooper());
+    private final Runnable autoStopRunnable = this::stopSelfAndCleanup;
 
     public static boolean isAlarmActive() {
         return isRinging;
@@ -57,29 +67,47 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
         intent.putExtra(EXTRA_ALARM_MESSAGE, message);
         intent.putExtra(EXTRA_SOUND_TYPE, soundType);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent);
-        } else {
-            context.startService(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Could not start ForegroundService directly: " + t.getMessage());
         }
     }
 
     public static void stopAlarm(Context context) {
-        Intent intent = new Intent(context, AlarmSoundService.class);
-        intent.setAction(ACTION_STOP_ALARM);
-        context.startService(intent);
+        try {
+            Intent intent = new Intent(context, AlarmSoundService.class);
+            intent.setAction(ACTION_STOP_ALARM);
+            context.startService(intent);
+        } catch (Throwable ignored) {}
+
+        // Also directly cancel notification
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(NOTIFICATION_ID);
+            }
+        } catch (Throwable ignored) {}
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-        tts = new TextToSpeech(this, this);
+        try {
+            tts = new TextToSpeech(this, this);
+        } catch (Throwable t) {
+            Log.w(TAG, "TTS init error: " + t.getMessage());
+        }
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "discipline:alarm_service_wakelock");
-            wakeLock.acquire(10 * 60 * 1000L); // 10 minutes max safety limit
+            wakeLock.acquire(6 * 60 * 1000L); // 6 minutes max safety limit
         }
     }
 
@@ -90,21 +118,24 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
             return START_NOT_STICKY;
         }
 
-        String type = (intent != null) ? intent.getStringExtra(EXTRA_ALARM_TYPE) : "morning";
+        String type = (intent != null && intent.getStringExtra(EXTRA_ALARM_TYPE) != null) 
+            ? intent.getStringExtra(EXTRA_ALARM_TYPE) : "morning";
         String title = (intent != null && intent.getStringExtra(EXTRA_ALARM_TITLE) != null) 
-            ? intent.getStringExtra(EXTRA_ALARM_TITLE) 
-            : "🔥 Daily Discipline Alert";
+            ? intent.getStringExtra(EXTRA_ALARM_TITLE) : "🔥 Daily Discipline Alert";
         String message = (intent != null && intent.getStringExtra(EXTRA_ALARM_MESSAGE) != null)
-            ? intent.getStringExtra(EXTRA_ALARM_MESSAGE)
-            : "Open the app to complete your daily discipline habits!";
+            ? intent.getStringExtra(EXTRA_ALARM_MESSAGE) : "Open the app to complete your daily discipline habits!";
         String soundType = (intent != null && intent.getStringExtra(EXTRA_SOUND_TYPE) != null)
-            ? intent.getStringExtra(EXTRA_SOUND_TYPE)
-            : "system_alarm";
+            ? intent.getStringExtra(EXTRA_SOUND_TYPE) : "system_alarm";
 
         isRinging = true;
+
+        // Auto-stop after 5 minutes to prevent battery drain if user is away
+        autoStopHandler.removeCallbacks(autoStopRunnable);
+        autoStopHandler.postDelayed(autoStopRunnable, 5 * 60 * 1000L);
+
         startForegroundAlarm(type, title, message, soundType);
 
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private void startForegroundAlarm(String type, String title, String message, String soundType) {
@@ -113,7 +144,7 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
 
         createNotificationChannel(nm);
 
-        // Intent to open app and stop alarm
+        // Open App Intent
         Intent openAppIntent = new Intent(this, MainActivity.class);
         openAppIntent.setAction(ACTION_STOP_ALARM);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -141,6 +172,7 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
             .setStyle(new NotificationCompat.BigTextStyle().bigText(message + "\n\n👉 Tap here to Open App & Turn Alarm OFF."))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(true)
             .setContentIntent(openPendingIntent)
@@ -149,13 +181,22 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
             .addAction(android.R.drawable.ic_menu_view, "Open App", openPendingIntent);
 
         Notification notification = builder.build();
-        startForeground(1001, notification);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "startForeground error: " + t.getMessage());
+            nm.notify(NOTIFICATION_ID, notification);
+        }
 
         // Start repeating sound and vibration
         startContinuousAudioAndVibration(soundType, message);
     }
 
-    private void createNotificationChannel(NotificationManager nm) {
+    public static void createNotificationChannel(NotificationManager nm) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID,
@@ -164,7 +205,22 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
             );
             channel.setDescription("High priority sound & vibration alarm channel");
             channel.enableVibration(true);
-            channel.setVibrationPattern(new long[]{0, 600, 300, 600, 300, 600});
+            channel.setVibrationPattern(new long[]{0, 800, 400, 800, 400, 800});
+            channel.setBypassDnd(true);
+            channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+
+            AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .build();
+            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (alarmUri == null) {
+                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            }
+            if (alarmUri != null) {
+                channel.setSound(alarmUri, audioAttributes);
+            }
+
             nm.createNotificationChannel(channel);
         }
     }
@@ -173,11 +229,13 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
         // Continuous Vibration Pattern
         if (vibrator != null) {
             long[] pattern = new long[]{0, 800, 400, 800, 400, 800, 1000};
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0)); // 0 = repeat from index 0
-            } else {
-                vibrator.vibrate(pattern, 0);
-            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0)); // 0 = repeat
+                } else {
+                    vibrator.vibrate(pattern, 0);
+                }
+            } catch (Throwable ignored) {}
         }
 
         ttsMessage = spokenText;
@@ -193,31 +251,66 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
                         playBeepTone();
                         Thread.sleep(2000);
                     }
-                } else if ("digital_beep".equals(soundType) || "siren".equals(soundType)) {
-                    // Digital beep / Siren tone
+                } else if ("digital_beep".equals(soundType) || "siren".equals(soundType) || "zen_bell".equals(soundType)) {
+                    // Tone Generator patterns
                     while (shouldRunSoundLoop) {
                         playTonePattern(soundType);
                         Thread.sleep(1200);
                     }
                 } else {
-                    // System loud alarm ringtone
-                    Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
-                    if (alarmUri == null) {
-                        alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-                    }
-                    if (alarmUri != null) {
-                        ringtone = RingtoneManager.getRingtone(getApplicationContext(), alarmUri);
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                            ringtone.setLooping(true);
-                        }
-                        ringtone.play();
-                    }
+                    // Loud System Alarm Ringtone via MediaPlayer (Continuous Looping)
+                    playSystemAlarmLoop();
                 }
             } catch (Exception e) {
-                e.printStackTrace();
+                Log.w(TAG, "Audio loop ended: " + e.getMessage());
             }
         });
         soundLoopThread.start();
+    }
+
+    private void playSystemAlarmLoop() {
+        try {
+            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (alarmUri == null) {
+                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            }
+
+            if (alarmUri != null) {
+                mediaPlayer = new MediaPlayer();
+                AudioAttributes aa = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build();
+                mediaPlayer.setAudioAttributes(aa);
+                mediaPlayer.setDataSource(getApplicationContext(), alarmUri);
+                mediaPlayer.setLooping(true);
+                mediaPlayer.setVolume(1.0f, 1.0f);
+                mediaPlayer.prepare();
+                mediaPlayer.start();
+                return;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "MediaPlayer failed, falling back to Ringtone/Tone: " + t.getMessage());
+        }
+
+        // Fallback to Ringtone
+        try {
+            Uri alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (alarmUri == null) alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            if (alarmUri != null) {
+                fallbackRingtone = RingtoneManager.getRingtone(getApplicationContext(), alarmUri);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    fallbackRingtone.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build());
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    fallbackRingtone.setLooping(true);
+                }
+                fallbackRingtone.play();
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void playTonePattern(String soundType) {
@@ -227,10 +320,12 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
             }
             if ("siren".equals(soundType)) {
                 toneGenerator.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 700);
+            } else if ("zen_bell".equals(soundType)) {
+                toneGenerator.startTone(ToneGenerator.TONE_PROP_PROMPT, 600);
             } else {
                 toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP2, 500);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private void playBeepTone() {
@@ -239,7 +334,7 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
                 toneGenerator = new ToneGenerator(AudioManager.STREAM_ALARM, 100);
             }
             toneGenerator.startTone(ToneGenerator.TONE_PROP_ACK, 300);
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private void speakVoiceReminder() {
@@ -262,33 +357,49 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
     private void stopSelfAndCleanup() {
         isRinging = false;
         shouldRunSoundLoop = false;
+        autoStopHandler.removeCallbacks(autoStopRunnable);
 
-        if (ringtone != null && ringtone.isPlaying()) {
-            ringtone.stop();
-            ringtone = null;
+        if (mediaPlayer != null) {
+            try {
+                if (mediaPlayer.isPlaying()) mediaPlayer.stop();
+                mediaPlayer.release();
+            } catch (Throwable ignored) {}
+            mediaPlayer = null;
+        }
+
+        if (fallbackRingtone != null) {
+            try {
+                if (fallbackRingtone.isPlaying()) fallbackRingtone.stop();
+            } catch (Throwable ignored) {}
+            fallbackRingtone = null;
         }
 
         if (vibrator != null) {
-            vibrator.cancel();
+            try { vibrator.cancel(); } catch (Throwable ignored) {}
         }
 
         if (toneGenerator != null) {
-            toneGenerator.release();
+            try { toneGenerator.release(); } catch (Throwable ignored) {}
             toneGenerator = null;
         }
 
         if (tts != null) {
-            tts.stop();
-            tts.shutdown();
+            try {
+                tts.stop();
+                tts.shutdown();
+            } catch (Throwable ignored) {}
             tts = null;
         }
 
         if (wakeLock != null && wakeLock.isHeld()) {
-            wakeLock.release();
+            try { wakeLock.release(); } catch (Throwable ignored) {}
             wakeLock = null;
         }
 
-        stopForeground(true);
+        try {
+            stopForeground(true);
+        } catch (Throwable ignored) {}
+
         stopSelf();
     }
 

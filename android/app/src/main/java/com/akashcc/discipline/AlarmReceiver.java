@@ -1,17 +1,24 @@
 package com.akashcc.discipline;
 
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 
 public class AlarmReceiver extends BroadcastReceiver {
-    public static final String CHANNEL_ID = "daily_discipline_alarm_channel";
-    public static final String TIMETABLE_CHANNEL_ID = "daily_discipline_timetable_channel";
+    private static final String TAG = "AlarmReceiver";
+    public static final String TIMETABLE_CHANNEL_ID = "daily_discipline_timetable_channel_v2";
 
     public static final String EXTRA_TYPE = "alarm_type";
     public static final String EXTRA_CUSTOM_SOUND = "custom_sound";
@@ -35,6 +42,26 @@ public class AlarmReceiver extends BroadcastReceiver {
             return;
         }
 
+        // Acquire temporary wake lock to ensure notification & sound are processed
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        PowerManager.WakeLock wakeLock = null;
+        if (pm != null) {
+            try {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "discipline:receiver_wakelock");
+                wakeLock.acquire(3 * 60 * 1000L); // 3 minutes safety
+            } catch (Throwable ignored) {}
+        }
+
+        try {
+            processAlarmIntent(context, intent);
+        } finally {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                try { wakeLock.release(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private void processAlarmIntent(Context context, Intent intent) {
         String type = intent.getStringExtra(EXTRA_TYPE);
         if (type == null) type = TYPE_MORNING;
 
@@ -51,7 +78,7 @@ public class AlarmReceiver extends BroadcastReceiver {
                 return;
             }
 
-            AlarmSoundService.startAlarm(
+            dispatchDirectAlarm(
                 context,
                 TYPE_MORNING,
                 "🌅 Morning Discipline Alarm",
@@ -68,7 +95,7 @@ public class AlarmReceiver extends BroadcastReceiver {
                 return;
             }
 
-            AlarmSoundService.startAlarm(
+            dispatchDirectAlarm(
                 context,
                 TYPE_NIGHT,
                 "🌙 Night Habit Check-In Alarm",
@@ -80,7 +107,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         } else if (TYPE_SNOOZE_NIGHT.equals(type)) {
             // Rule 3: 5-minute exit snooze if habits are still unfilled!
             if (AlarmHelper.shouldTriggerNightAlarm(context)) {
-                AlarmSoundService.startAlarm(
+                dispatchDirectAlarm(
                     context,
                     TYPE_NIGHT,
                     "⏰ Reminder: Fill Today's Habits!",
@@ -98,7 +125,7 @@ public class AlarmReceiver extends BroadcastReceiver {
 
         } else if (TYPE_TEST.equals(type)) {
             // Instant Test Alarm
-            AlarmSoundService.startAlarm(
+            dispatchDirectAlarm(
                 context,
                 TYPE_TEST,
                 "🔔 Test Alarm & Notification",
@@ -106,6 +133,74 @@ public class AlarmReceiver extends BroadcastReceiver {
                 customSound
             );
         }
+    }
+
+    private void dispatchDirectAlarm(Context context, String alarmType, String title, String message, String soundType) {
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            AlarmSoundService.createNotificationChannel(nm);
+
+            Intent openAppIntent = new Intent(context, MainActivity.class);
+            openAppIntent.setAction(AlarmSoundService.ACTION_STOP_ALARM);
+            openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent openPendingIntent = PendingIntent.getActivity(
+                context,
+                2001,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
+            );
+
+            Intent dismissIntent = new Intent(context, AlarmReceiver.class);
+            dismissIntent.setAction("com.akashcc.discipline.ACTION_DISMISS_ALARM");
+            PendingIntent dismissPendingIntent = PendingIntent.getBroadcast(
+                context,
+                2002,
+                dismissIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
+            );
+
+            NotificationCompat.Builder builder = new NotificationCompat.Builder(context, AlarmSoundService.CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(message + "\n\n👉 Tap here to Open App & Turn Alarm OFF."))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(true)
+                .setContentIntent(openPendingIntent)
+                .setFullScreenIntent(openPendingIntent, true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Alarm", dismissPendingIntent)
+                .addAction(android.R.drawable.ic_menu_view, "Open App", openPendingIntent);
+
+            nm.notify(AlarmSoundService.NOTIFICATION_ID, builder.build());
+        }
+
+        // Start continuous audio & vibration in AlarmSoundService
+        try {
+            AlarmSoundService.startAlarm(context, alarmType, title, message, soundType);
+        } catch (Throwable t) {
+            Log.e(TAG, "Error starting AlarmSoundService, falling back to local ringtone: " + t.getMessage());
+            playFallbackRingtone(context);
+        }
+    }
+
+    private void playFallbackRingtone(Context context) {
+        try {
+            Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            if (uri != null) {
+                Ringtone r = RingtoneManager.getRingtone(context.getApplicationContext(), uri);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    r.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build());
+                }
+                r.play();
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void showTimeTableNotification(Context context, String title, String tag, String time) {
@@ -120,6 +215,17 @@ public class AlarmReceiver extends BroadcastReceiver {
             );
             channel.setDescription("Reminders for scheduled daily routine slots");
             channel.enableVibration(true);
+            channel.setVibrationPattern(new long[]{0, 500, 250, 500});
+
+            AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .build();
+            Uri notifUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            if (notifUri != null) {
+                channel.setSound(notifUri, audioAttributes);
+            }
+
             nm.createNotificationChannel(channel);
         }
 
@@ -137,7 +243,7 @@ public class AlarmReceiver extends BroadcastReceiver {
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, TIMETABLE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle("📅 Time Table Alert: " + title)
+            .setContentTitle("📅 Routine Alert: " + title)
             .setContentText(msg)
             .setStyle(new NotificationCompat.BigTextStyle().bigText(msg))
             .setPriority(NotificationCompat.PRIORITY_HIGH)

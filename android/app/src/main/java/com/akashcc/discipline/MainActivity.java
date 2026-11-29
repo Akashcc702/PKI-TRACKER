@@ -127,7 +127,7 @@ public class MainActivity extends AppCompatActivity {
                 "(function() {" +
                 "  const sb = document.getElementById('sidebar');" +
                 "  if (sb && sb.classList.contains('open')) { toggleSidebar(); return 'closed_sidebar'; }" +
-                "  const modals = ['report-modal', 'share-modal', 'note-modal', 'calendar-modal', 'slot-modal'];" +
+                "  const modals = ['report-modal', 'share-modal', 'note-modal', 'calendar-modal', 'slot-modal', 'habit-picker-modal'];" +
                 "  for (const m of modals) {" +
                 "    const el = document.getElementById(m);" +
                 "    if (el && (el.classList.contains('show') || el.classList.contains('active'))) {" +
