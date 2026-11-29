@@ -1637,7 +1637,123 @@ body {
 .at-suggest-item:hover { background: rgba(110,86,255,0.2); }
 .at-suggest-item:last-child { border-bottom: none; }
 
-/* Habit Picker Modal & List */
+/* Sound & Alert Menu in Header */
+.sound-menu-wrapper {
+  position: relative;
+  display: inline-block;
+}
+.sound-menu-btn {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: relative;
+  transition: all 0.2s;
+  font-size: 13px;
+}
+.sound-menu-btn:hover {
+  background: var(--bg3);
+  border-color: var(--accent);
+}
+.sound-badge-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #10b981;
+  box-shadow: 0 0 6px rgba(16,185,129,0.8);
+  transition: all 0.2s;
+}
+.sound-badge-dot.muted {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239,68,68,0.8);
+}
+.sound-dropdown-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  width: 295px;
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: 12px;
+  box-shadow: 0 12px 36px rgba(0,0,0,0.7);
+  z-index: 1000;
+  padding: 14px;
+  display: none;
+}
+.sound-dropdown-menu.show {
+  display: block;
+}
+.sound-dropdown-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+.sound-dropdown-close {
+  background: none;
+  border: none;
+  color: var(--text3);
+  font-size: 18px;
+  cursor: pointer;
+  padding: 0 4px;
+  line-height: 1;
+}
+.sound-dropdown-close:hover {
+  color: var(--text);
+}
+.sound-control-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+.sound-control-info {
+  flex: 1;
+  min-width: 0;
+}
+.sound-control-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+.sound-control-desc {
+  font-size: 10px;
+  color: var(--text3);
+  line-height: 1.35;
+}
+.sound-dropdown-footer {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 10px;
+  color: var(--accent2);
+  font-family: var(--font-mono);
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .sound-dropdown-menu {
+    width: 275px;
+    right: -10px;
+  }
+}
 .habit-picker-list {
   display: flex;
   flex-direction: column;

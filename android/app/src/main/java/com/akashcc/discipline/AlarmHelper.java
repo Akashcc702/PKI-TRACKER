@@ -24,6 +24,11 @@ public class AlarmHelper {
     public static final String KEY_NIGHT_ENABLED = "night_enabled";
     public static final String KEY_ALARM_SOUND_TYPE = "alarm_sound_type";
 
+    // ── 3 MASTER TOGGLES ────────────────────────────
+    public static final String KEY_MASTER_SOUND_ENABLED = "master_sound_enabled";
+    public static final String KEY_DISCIPLINE_ALERTS_ENABLED = "discipline_alerts_enabled";
+    public static final String KEY_ROUTINE_ALERTS_ENABLED = "routine_alerts_enabled";
+
     public static final String KEY_LAST_OPENED_DATE = "last_opened_date";
     public static final String KEY_OPENED_BEFORE_9AM_DATE = "opened_before_9am_date";
     public static final String KEY_HABITS_COMPLETED_DATE = "habits_completed_date";
@@ -34,6 +39,44 @@ public class AlarmHelper {
     public static final int REQ_CODE_SNOOZE = 103;
     public static final int REQ_CODE_TEST = 104;
     public static final int REQ_CODE_TIMETABLE_BASE = 2000;
+
+    public static boolean isMasterSoundEnabled(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean(KEY_MASTER_SOUND_ENABLED, true);
+    }
+
+    public static boolean isDisciplineAlertsEnabled(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean(KEY_DISCIPLINE_ALERTS_ENABLED, true);
+    }
+
+    public static boolean isRoutineAlertsEnabled(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean(KEY_ROUTINE_ALERTS_ENABLED, true);
+    }
+
+    public static void setSoundAndAlertToggles(Context context, boolean masterSound, boolean disciplineAlerts, boolean routineAlerts) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit()
+            .putBoolean(KEY_MASTER_SOUND_ENABLED, masterSound)
+            .putBoolean(KEY_DISCIPLINE_ALERTS_ENABLED, disciplineAlerts)
+            .putBoolean(KEY_ROUTINE_ALERTS_ENABLED, routineAlerts)
+            .apply();
+
+        scheduleDailyAlarms(context);
+        String slotsJson = prefs.getString(KEY_TIMETABLE_JSON, null);
+        if (slotsJson != null && !slotsJson.isEmpty()) {
+            scheduleTimeTableReminders(context, slotsJson);
+        }
+    }
+
+    public static String getSoundAndAlertTogglesJson(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        boolean master = prefs.getBoolean(KEY_MASTER_SOUND_ENABLED, true);
+        boolean disc = prefs.getBoolean(KEY_DISCIPLINE_ALERTS_ENABLED, true);
+        boolean rout = prefs.getBoolean(KEY_ROUTINE_ALERTS_ENABLED, true);
+        return "{\"master\":" + master + ",\"discipline\":" + disc + ",\"routine\":" + rout + "}";
+    }
 
     private static String getTodayIsoDate() {
         SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
@@ -79,7 +122,7 @@ public class AlarmHelper {
         SharedPreferences.Editor editor = prefs.edit();
         if (allCompleted) {
             editor.putString(KEY_HABITS_COMPLETED_DATE, today);
-            // Cancel any active 5-minute snooze alarm
+            // Cancel any active snooze alarm
             cancelSnoozeAlarm(context);
         } else {
             if (today.equals(prefs.getString(KEY_HABITS_COMPLETED_DATE, ""))) {
@@ -125,6 +168,14 @@ public class AlarmHelper {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
+        // If discipline alerts or master sound are disabled, cancel all daily discipline alarms
+        if (!isDisciplineAlertsEnabled(context) || !isMasterSoundEnabled(context)) {
+            cancelAlarm(context, am, REQ_CODE_MORNING);
+            cancelAlarm(context, am, REQ_CODE_NIGHT);
+            cancelAlarm(context, am, REQ_CODE_SNOOZE);
+            return;
+        }
+
         SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         int mHour = prefs.getInt(KEY_MORNING_HOUR, 9);
         int mMin = prefs.getInt(KEY_MORNING_MIN, 0);
@@ -150,6 +201,10 @@ public class AlarmHelper {
     public static void scheduleSnoozeAlarm(Context context, long delayMs) {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
+
+        if (!isDisciplineAlertsEnabled(context) || !isMasterSoundEnabled(context)) {
+            return;
+        }
 
         Intent intent = new Intent(context, AlarmReceiver.class);
         intent.setAction("com.akashcc.discipline.ACTION_ALARM");
@@ -192,6 +247,14 @@ public class AlarmHelper {
 
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
+
+        // If routine alerts are disabled, cancel all timetable slot alarms
+        if (!isRoutineAlertsEnabled(context)) {
+            for (int i = 0; i < 50; i++) {
+                cancelAlarm(context, am, REQ_CODE_TIMETABLE_BASE + i);
+            }
+            return;
+        }
 
         try {
             JSONArray arr = new JSONArray(slotsJson);

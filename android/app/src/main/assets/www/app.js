@@ -375,6 +375,7 @@ function getAudioCtx() {
 }
 
 function playToggleSound(status) {
+  if (localStorage.getItem('ddt_master_sound') === 'false') return;
   try {
     const ctx = getAudioCtx();
     const osc = ctx.createOscillator();
@@ -2473,6 +2474,129 @@ function rescheduleAndroidAlarms() {
   saveAlarmSettings(true);
 }
 
+// ── SOUND & ALERTS CONTROL CENTER ─────────────────────
+function toggleSoundMenu(e) {
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('sound-dropdown-menu');
+  if (menu) {
+    menu.classList.toggle('show');
+  }
+}
+
+function closeSoundMenu(e) {
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('sound-dropdown-menu');
+  if (menu) {
+    menu.classList.remove('show');
+  }
+}
+
+function loadSoundAndAlertToggles() {
+  const master = localStorage.getItem('ddt_master_sound') !== 'false';
+  const discipline = localStorage.getItem('ddt_discipline_alerts') !== 'false';
+  const routine = localStorage.getItem('ddt_routine_alerts') !== 'false';
+
+  const tMaster = document.getElementById('toggle-master-sound');
+  const tDisc = document.getElementById('toggle-discipline-alerts');
+  const tRout = document.getElementById('toggle-routine-alerts');
+
+  if (tMaster) tMaster.checked = master;
+  if (tDisc) tDisc.checked = discipline;
+  if (tRout) tRout.checked = routine;
+
+  updateSoundUIState(master, discipline, routine);
+
+  // Sync with native Android on startup
+  if (window.AndroidBridge && typeof window.AndroidBridge.setSoundAndAlertToggles === 'function') {
+    window.AndroidBridge.setSoundAndAlertToggles(master, discipline, routine);
+  }
+}
+
+function onSoundToggleChange() {
+  const tMaster = document.getElementById('toggle-master-sound');
+  const tDisc = document.getElementById('toggle-discipline-alerts');
+  const tRout = document.getElementById('toggle-routine-alerts');
+
+  const master = tMaster ? tMaster.checked : true;
+  const discipline = tDisc ? tDisc.checked : true;
+  const routine = tRout ? tRout.checked : true;
+
+  localStorage.setItem('ddt_master_sound', master);
+  localStorage.setItem('ddt_discipline_alerts', discipline);
+  localStorage.setItem('ddt_routine_alerts', routine);
+
+  updateSoundUIState(master, discipline, routine);
+
+  // Notify Android native AlarmManager
+  if (window.AndroidBridge && typeof window.AndroidBridge.setSoundAndAlertToggles === 'function') {
+    window.AndroidBridge.setSoundAndAlertToggles(master, discipline, routine);
+  }
+
+  // User feedback toast
+  if (!master) {
+    if (routine) {
+      showToast('🔕 Master Sound OFF · Routine alerts active (1-3s brief tone)');
+    } else {
+      showToast('🔕 All sounds, alarms & routine alerts muted');
+    }
+  } else {
+    showToast('🔔 Sound & Alarm settings updated');
+  }
+}
+
+function updateSoundUIState(master, discipline, routine) {
+  const dot = document.getElementById('sound-badge-dot');
+  const icon = document.getElementById('sound-menu-icon');
+  const mIcon = document.getElementById('master-sound-icon');
+  const summary = document.getElementById('sound-status-summary');
+
+  if (dot) {
+    if (master) {
+      dot.classList.remove('muted');
+    } else {
+      dot.classList.add('muted');
+    }
+  }
+
+  if (icon) {
+    if (master) {
+      icon.className = 'fa-solid fa-bell';
+    } else if (routine) {
+      icon.className = 'fa-solid fa-bell-slash';
+    } else {
+      icon.className = 'fa-solid fa-volume-xmark';
+    }
+  }
+
+  if (mIcon) {
+    mIcon.className = master ? 'fa-solid fa-volume-high' : 'fa-solid fa-volume-xmark';
+    mIcon.style.color = master ? '#10b981' : '#ef4444';
+  }
+
+  if (summary) {
+    if (!master) {
+      summary.textContent = routine 
+        ? '🔕 Master muted · Routine alerts ON (1-3s)' 
+        : '🔇 Complete silent mode (All OFF)';
+      summary.style.color = routine ? '#f59e0b' : '#ef4444';
+    } else {
+      if (discipline && routine) {
+        summary.textContent = '✅ All alarms & sounds active';
+        summary.style.color = '#10b981';
+      } else if (!discipline && routine) {
+        summary.textContent = '📅 Routine alerts only (Discipline OFF)';
+        summary.style.color = '#f59e0b';
+      } else if (discipline && !routine) {
+        summary.textContent = '💬 Discipline 9AM/9PM only (Routine OFF)';
+        summary.style.color = '#6e56ff';
+      } else {
+        summary.textContent = '⚠️ All scheduled alerts toggled OFF';
+        summary.style.color = '#ef4444';
+      }
+    }
+  }
+}
+
 // ── KEYBOARD SHORTCUTS ────────────────────────────────
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
@@ -2481,6 +2605,7 @@ document.addEventListener('keydown', e => {
     closeModal('report-modal');
     closeModal('share-modal');
     closeModal('habit-picker-modal');
+    closeSoundMenu();
     closeAchPopup();
     closeLevelUpPopup();
     closeNotePopup();
@@ -2488,13 +2613,6 @@ document.addEventListener('keydown', e => {
     const overlay = document.getElementById('sidebar-overlay');
     if (sb) sb.classList.remove('open');
     if (overlay) overlay.classList.remove('active');
-  }
-});
-
-// Close modal when tapping outside content
-document.addEventListener('click', e => {
-  if (e.target && e.target.classList && e.target.classList.contains('modal') && e.target.classList.contains('show')) {
-    e.target.classList.remove('show');
   }
 
   if (activeTab === 'tracker' || activeTab === 'tasks') {
@@ -2509,11 +2627,23 @@ document.addEventListener('click', e => {
   }
 });
 
+// Close modal and sound menu when tapping outside content
+document.addEventListener('click', e => {
+  if (e.target && e.target.classList && e.target.classList.contains('modal') && e.target.classList.contains('show')) {
+    e.target.classList.remove('show');
+  }
+  const soundWrapper = document.getElementById('sound-menu-wrapper');
+  if (soundWrapper && !soundWrapper.contains(e.target)) {
+    closeSoundMenu();
+  }
+});
+
 // ── INIT ──────────────────────────────────────────────
 setQuote();
 renderAll();
 checkProgression();
 loadAlarmSettings();
+loadSoundAndAlertToggles();
 renderTimeTable();
 checkAndNotifyHabitsCompletion();
 fakeCompetitors = generateFakeCompetitors();
@@ -2537,6 +2667,9 @@ if (typeof window !== 'undefined') {
   window.rescheduleAndroidAlarms = rescheduleAndroidAlarms;
   window.previewSelectedTone = previewSelectedTone;
   window.previewTone = previewTone;
+  window.toggleSoundMenu = toggleSoundMenu;
+  window.closeSoundMenu = closeSoundMenu;
+  window.onSoundToggleChange = onSoundToggleChange;
 
   window.addTimeSlot = addTimeSlot;
   window.deleteTimeSlot = deleteTimeSlot;

@@ -112,10 +112,12 @@ public class MainActivity extends AppCompatActivity {
         Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"));
         int hour = cal.get(Calendar.HOUR_OF_DAY);
 
-        // If user exits after 9:00 PM and habits are not complete, schedule 5-minute snooze alarm!
+        // If user exits after 9:00 PM and habits are not complete, schedule 10-minute snooze alarm!
         if (hour >= 21) {
-            if (AlarmHelper.shouldTriggerNightAlarm(this)) {
-                AlarmHelper.scheduleSnoozeAlarm(this, 5 * 60 * 1000L); // 5 minutes
+            if (AlarmHelper.isDisciplineAlertsEnabled(this) && AlarmHelper.isMasterSoundEnabled(this)) {
+                if (AlarmHelper.shouldTriggerNightAlarm(this)) {
+                    AlarmHelper.scheduleSnoozeAlarm(this, 10 * 60 * 1000L); // 10 minutes cool-down
+                }
             }
         }
     }
@@ -211,6 +213,16 @@ public class MainActivity extends AppCompatActivity {
         public void scheduleTimeTableReminders(String slotsJson) {
             AlarmHelper.scheduleTimeTableReminders(context, slotsJson);
             toast("📅 Time Table reminders scheduled!");
+        }
+
+        @JavascriptInterface
+        public void setSoundAndAlertToggles(boolean masterSound, boolean disciplineAlerts, boolean routineAlerts) {
+            AlarmHelper.setSoundAndAlertToggles(context, masterSound, disciplineAlerts, routineAlerts);
+        }
+
+        @JavascriptInterface
+        public String getSoundAndAlertToggles() {
+            return AlarmHelper.getSoundAndAlertTogglesJson(context);
         }
     }
 }
