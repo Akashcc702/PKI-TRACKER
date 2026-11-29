@@ -76,19 +76,23 @@ public class AlarmReceiver extends BroadcastReceiver {
             customSound = AlarmHelper.getAlarmSoundType(context);
         }
 
-        // ── 1. MORNING / NIGHT / SNOOZE DISCIPLINE ALERTS ──
+        // ── 1. MORNING / NIGHT / SNOOZE DISCIPLINE NOTIFICATION MESSAGES ──
         if (TYPE_MORNING.equals(type) || TYPE_NIGHT.equals(type) || TYPE_SNOOZE_NIGHT.equals(type)) {
-            // Check Rule 2: Discipline Alerts Toggle
+            // Check Rule 2: Notification Toggle (User: "2. menu option not alaram togle, notification toggle")
             if (!AlarmHelper.isDisciplineAlertsEnabled(context)) {
-                Log.d(TAG, "Discipline alerts disabled by user toggle -> skipping.");
+                Log.d(TAG, "Discipline notifications disabled by user toggle -> skipping.");
                 return;
             }
 
-            // Check Rule 1: Master Sound Toggle
-            if (!AlarmHelper.isMasterSoundEnabled(context)) {
-                Log.d(TAG, "Master sound disabled by user toggle -> skipping general alarms.");
+            // User Rule: "1 messege - ಇನ್ನೊಂದು message ಗೆ minimum time 10 ನಿಮಿಷ (1 message ಬಂದ ಮೇಲೆ next minimum 10 minuts ಆದಮೇಲೆ ಏನೊಣದು message ಇದ್ದರೆ ಬರಬೇಕು)"
+            if (!AlarmHelper.canSendNotification(context)) {
+                Log.d(TAG, "Notification rate-limited: 10 minutes interval has not elapsed yet.");
                 return;
             }
+
+            // User Rule: "alaram and notification sound off ಇದ್ದರೂ if ಇದು on ಇದ್ದರೆ work ಆಗೋತರ ಮಾಡು"
+            // If Master Sound is ON -> plays sound & alarm. If Master Sound is OFF -> delivers message silently on screen!
+            boolean playSound = AlarmHelper.isMasterSoundEnabled(context);
 
             if (TYPE_MORNING.equals(type)) {
                 // Check if user already opened app before 9:00 AM today!
@@ -97,12 +101,14 @@ public class AlarmReceiver extends BroadcastReceiver {
                     return;
                 }
 
+                AlarmHelper.recordNotificationSent(context);
                 dispatchDirectAlarm(
                     context,
                     TYPE_MORNING,
-                    "🌅 Morning Discipline Alarm",
-                    "ನೀವು ಇಂದಿನ ದಿನದ ಶಿಸ್ತನ್ನು ಪ್ರಾರಂಭಿಸಲು ಆ್ಯಪ್ ಓಪನ್ ಮಾಡಿಲ್ಲ! ಓಪನ್ ಮಾಡಿ ಅಲಾರಂ ಆಫ್ ಮಾಡಿ.",
-                    customSound
+                    "🌅 Morning Discipline Check",
+                    "ನೀವು ಇಂದಿನ ದಿನದ ಶಿಸ್ತನ್ನು ಪ್ರಾರಂಭಿಸಲು ಆ್ಯಪ್ ಓಪನ್ ಮಾಡಿಲ್ಲ! ಓಪನ್ ಮಾಡಿ ನಿಮ್ಮ ಸ್ಟ್ರೀಕ್ ಉಳಿಸಿ.",
+                    customSound,
+                    playSound
                 );
                 AlarmHelper.scheduleDailyAlarms(context);
 
@@ -113,24 +119,28 @@ public class AlarmReceiver extends BroadcastReceiver {
                     return;
                 }
 
+                AlarmHelper.recordNotificationSent(context);
                 dispatchDirectAlarm(
                     context,
                     TYPE_NIGHT,
-                    "🌙 Night Habit Check-In Alarm",
+                    "🌙 Night Habit Check-In",
                     "ಇಂದಿನ ನಿಮ್ಮ ಹ್ಯಾಬಿಟ್‌ಗಳು ಇನ್ನೂ ಪೂರ್ತಿ ಆಗಿಲ್ಲ! ನಿಮ್ಮ Streak ಉಳಿಸಲು ಈಗಲೇ ಭರ್ತಿ ಮಾಡಿ.",
-                    customSound
+                    customSound,
+                    playSound
                 );
                 AlarmHelper.scheduleDailyAlarms(context);
 
             } else if (TYPE_SNOOZE_NIGHT.equals(type)) {
-                // 10-minute exit snooze if habits are still unfilled!
+                // 10-minute cool-down reminder message if habits are still unfilled!
                 if (AlarmHelper.shouldTriggerNightAlarm(context)) {
+                    AlarmHelper.recordNotificationSent(context);
                     dispatchDirectAlarm(
                         context,
                         TYPE_NIGHT,
                         "⏰ Reminder: Fill Today's Habits!",
                         "ನೀವು ಹ್ಯಾಬಿಟ್ ಭರ್ತಿ ಮಾಡದೆ ಆ್ಯಪ್ ಮುಚ್ಚಿದ್ದೀರಿ! ಕೇವಲ 1 ನಿಮಿಷದಲ್ಲಿ ಭರ್ತಿ ಮಾಡಿ.",
-                        customSound
+                        customSound,
+                        playSound
                     );
                 }
             }
@@ -157,21 +167,19 @@ public class AlarmReceiver extends BroadcastReceiver {
 
         // ── 3. TEST ALARM ──
         } else if (TYPE_TEST.equals(type)) {
-            if (!AlarmHelper.isMasterSoundEnabled(context)) {
-                Log.d(TAG, "Master sound disabled -> test alarm muted.");
-                return;
-            }
+            boolean playSound = AlarmHelper.isMasterSoundEnabled(context);
             dispatchDirectAlarm(
                 context,
                 TYPE_TEST,
-                "🔔 Test Alarm & Notification",
-                "✅ Sound and Notification are working continuously until you open or tap!",
-                customSound
+                "🔔 Test Notification & Alert",
+                "✅ Sound and Notification are working properly!",
+                customSound,
+                playSound
             );
         }
     }
 
-    private void dispatchDirectAlarm(Context context, String alarmType, String title, String message, String soundType) {
+    private void dispatchDirectAlarm(Context context, String alarmType, String title, String message, String soundType, boolean playSound) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             AlarmSoundService.createNotificationChannel(nm);
@@ -199,26 +207,31 @@ public class AlarmReceiver extends BroadcastReceiver {
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle(title)
                 .setContentText(message)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(message + "\n\n👉 Tap here to Open App & Turn Alarm OFF."))
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(message + (playSound ? "\n\n👉 Tap here to Open App & Turn Alarm OFF." : "\n\n👉 Tap to Open App.")))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setOngoing(true)
+                .setOngoing(playSound)
                 .setAutoCancel(true)
                 .setContentIntent(openPendingIntent)
-                .setFullScreenIntent(openPendingIntent, true)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Alarm", dismissPendingIntent)
-                .addAction(android.R.drawable.ic_menu_view, "Open App", openPendingIntent);
+                .setFullScreenIntent(openPendingIntent, playSound);
+
+            if (playSound) {
+                builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Alarm", dismissPendingIntent);
+            }
+            builder.addAction(android.R.drawable.ic_menu_view, "Open App", openPendingIntent);
 
             nm.notify(AlarmSoundService.NOTIFICATION_ID, builder.build());
         }
 
-        // Start continuous audio & vibration in AlarmSoundService
-        try {
-            AlarmSoundService.startAlarm(context, alarmType, title, message, soundType);
-        } catch (Throwable t) {
-            Log.e(TAG, "Error starting AlarmSoundService, falling back to local ringtone: " + t.getMessage());
-            playFallbackRingtone(context);
+        // Only start loud ringing alarm service if playSound is true!
+        if (playSound) {
+            try {
+                AlarmSoundService.startAlarm(context, alarmType, title, message, soundType);
+            } catch (Throwable t) {
+                Log.e(TAG, "Error starting AlarmSoundService, falling back to local ringtone: " + t.getMessage());
+                playFallbackRingtone(context);
+            }
         }
     }
 

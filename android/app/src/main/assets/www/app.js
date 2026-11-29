@@ -2534,10 +2534,14 @@ function onSoundToggleChange() {
 
   // User feedback toast
   if (!master) {
-    if (routine) {
-      showToast('🔕 Master Sound OFF · Routine alerts active (1-3s brief tone)');
+    if (discipline && routine) {
+      showToast('🔕 Sound OFF · Notifications & Routine active (10m gap)');
+    } else if (discipline) {
+      showToast('💬 Notifications active (Sound OFF · 10m interval)');
+    } else if (routine) {
+      showToast('📅 Routine alerts active (1-3s brief tone)');
     } else {
-      showToast('🔕 All sounds, alarms & routine alerts muted');
+      showToast('🔇 Complete silent mode (All OFF)');
     }
   } else {
     showToast('🔔 Sound & Alarm settings updated');
@@ -2561,7 +2565,7 @@ function updateSoundUIState(master, discipline, routine) {
   if (icon) {
     if (master) {
       icon.className = 'fa-solid fa-bell';
-    } else if (routine) {
+    } else if (discipline || routine) {
       icon.className = 'fa-solid fa-bell-slash';
     } else {
       icon.className = 'fa-solid fa-volume-xmark';
@@ -2575,19 +2579,28 @@ function updateSoundUIState(master, discipline, routine) {
 
   if (summary) {
     if (!master) {
-      summary.textContent = routine 
-        ? '🔕 Master muted · Routine alerts ON (1-3s)' 
-        : '🔇 Complete silent mode (All OFF)';
-      summary.style.color = routine ? '#f59e0b' : '#ef4444';
+      if (discipline && routine) {
+        summary.textContent = '🔕 Sound OFF · Messages & Routine ON (10m gap)';
+        summary.style.color = '#10b981';
+      } else if (discipline && !routine) {
+        summary.textContent = '💬 Notifications ON (Sound OFF · 10m gap)';
+        summary.style.color = '#6e56ff';
+      } else if (!discipline && routine) {
+        summary.textContent = '📅 Routine alerts ON (1-3s brief tone)';
+        summary.style.color = '#f59e0b';
+      } else {
+        summary.textContent = '🔇 Complete silent mode (All OFF)';
+        summary.style.color = '#ef4444';
+      }
     } else {
       if (discipline && routine) {
-        summary.textContent = '✅ All alarms & sounds active';
+        summary.textContent = '✅ All alarms, sounds & messages active';
         summary.style.color = '#10b981';
       } else if (!discipline && routine) {
-        summary.textContent = '📅 Routine alerts only (Discipline OFF)';
+        summary.textContent = '📅 Routine alerts only (Messages OFF)';
         summary.style.color = '#f59e0b';
       } else if (discipline && !routine) {
-        summary.textContent = '💬 Discipline 9AM/9PM only (Routine OFF)';
+        summary.textContent = '💬 Discipline notifications only (Routine OFF)';
         summary.style.color = '#6e56ff';
       } else {
         summary.textContent = '⚠️ All scheduled alerts toggled OFF';

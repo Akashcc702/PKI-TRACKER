@@ -29,6 +29,22 @@ public class AlarmHelper {
     public static final String KEY_DISCIPLINE_ALERTS_ENABLED = "discipline_alerts_enabled";
     public static final String KEY_ROUTINE_ALERTS_ENABLED = "routine_alerts_enabled";
 
+    // ── NOTIFICATION RATE LIMIT (MINIMUM 10 MINUTES INTERVAL) ──
+    public static final String KEY_LAST_NOTIFICATION_TIMESTAMP = "last_notification_timestamp";
+    public static final long MIN_NOTIFICATION_INTERVAL_MS = 10 * 60 * 1000L; // 10 minutes
+
+    public static boolean canSendNotification(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        long lastTime = prefs.getLong(KEY_LAST_NOTIFICATION_TIMESTAMP, 0L);
+        long now = System.currentTimeMillis();
+        return (now - lastTime) >= MIN_NOTIFICATION_INTERVAL_MS;
+    }
+
+    public static void recordNotificationSent(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putLong(KEY_LAST_NOTIFICATION_TIMESTAMP, System.currentTimeMillis()).apply();
+    }
+
     public static final String KEY_LAST_OPENED_DATE = "last_opened_date";
     public static final String KEY_OPENED_BEFORE_9AM_DATE = "opened_before_9am_date";
     public static final String KEY_HABITS_COMPLETED_DATE = "habits_completed_date";
@@ -168,8 +184,8 @@ public class AlarmHelper {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
-        // If discipline alerts or master sound are disabled, cancel all daily discipline alarms
-        if (!isDisciplineAlertsEnabled(context) || !isMasterSoundEnabled(context)) {
+        // Notifications work even if Master Sound is OFF! Only cancel if notifications are disabled
+        if (!isDisciplineAlertsEnabled(context)) {
             cancelAlarm(context, am, REQ_CODE_MORNING);
             cancelAlarm(context, am, REQ_CODE_NIGHT);
             cancelAlarm(context, am, REQ_CODE_SNOOZE);
@@ -202,7 +218,7 @@ public class AlarmHelper {
         AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
-        if (!isDisciplineAlertsEnabled(context) || !isMasterSoundEnabled(context)) {
+        if (!isDisciplineAlertsEnabled(context)) {
             return;
         }
 

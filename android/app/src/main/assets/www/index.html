@@ -97,31 +97,31 @@
               <button type="button" class="sound-dropdown-close" onclick="closeSoundMenu(event)">&times;</button>
             </div>
 
-            <!-- 1. Master Alarm & Sound Toggle -->
+            <!-- 1. Master Alarm & Notification Sound Toggle -->
             <div class="sound-control-item">
               <div class="sound-control-info">
                 <div class="sound-control-title">
                   <i class="fa-solid fa-volume-high" style="color:#10b981" id="master-sound-icon"></i>
-                  <span>Master Sound & Alarm</span>
+                  <span>Alarm & Sound Effects</span>
                 </div>
-                <div class="sound-control-desc">Mute all general alarms & notification sounds</div>
+                <div class="sound-control-desc">Master switch for all audio tones & ringing alarms</div>
               </div>
-              <label class="switch-toggle" title="Toggle Master Sound">
+              <label class="switch-toggle" title="Toggle Alarm & Sound">
                 <input type="checkbox" id="toggle-master-sound" checked onchange="onSoundToggleChange()">
                 <span class="toggle-slider"></span>
               </label>
             </div>
 
-            <!-- 2. Message / Discipline Reminders Toggle (9 AM & 9 PM, 10m Cooldown) -->
+            <!-- 2. Notification Messages Toggle (Min 10m interval between messages, works even if sound is OFF) -->
             <div class="sound-control-item">
               <div class="sound-control-info">
                 <div class="sound-control-title">
                   <i class="fa-solid fa-comment-dots" style="color:#6e56ff"></i>
-                  <span>Discipline Alerts (9 AM & 9 PM)</span>
+                  <span>Notification Messages</span>
                 </div>
-                <div class="sound-control-desc">Morning open & Night habits check · 10m cool-down</div>
+                <div class="sound-control-desc">Discipline reminders · <b>Min 10m gap</b> · Works even if Sound is OFF</div>
               </div>
-              <label class="switch-toggle" title="Toggle Discipline Alerts">
+              <label class="switch-toggle" title="Toggle Notification Messages">
                 <input type="checkbox" id="toggle-discipline-alerts" checked onchange="onSoundToggleChange()">
                 <span class="toggle-slider"></span>
               </label>
@@ -134,7 +134,7 @@
                   <i class="fa-solid fa-calendar-day" style="color:#f59e0b"></i>
                   <span>Routine Time Table Alerts</span>
                 </div>
-                <div class="sound-control-desc">Short 1-3 sec tone · <b>Works even if Master is OFF</b></div>
+                <div class="sound-control-desc">Short 1-3 sec tone · <b>Works even if Sound is OFF</b></div>
               </div>
               <label class="switch-toggle" title="Toggle Routine Time Table Alerts">
                 <input type="checkbox" id="toggle-routine-alerts" checked onchange="onSoundToggleChange()">
