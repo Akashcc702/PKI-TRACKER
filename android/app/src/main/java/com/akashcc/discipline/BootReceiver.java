@@ -13,11 +13,11 @@ public class BootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_BOOT_COMPLETED.equals(action) ||
             "android.intent.action.QUICKBOOT_POWERON".equals(action) ||
             "com.htc.intent.action.QUICKBOOT_POWERON".equals(action)) {
-            
-            // 1. Reschedule Daily Morning and Night Alarms
-            AlarmHelper.scheduleDailyAlarms(context);
 
-            // 2. Reschedule Daily Routine Time Table Reminders
+            AlarmHelper.scheduleDailyAlarms(context);
+            AlarmHelper.scheduleNextHalfHourTick(context);
+            DisciplineWidgetProvider.updateAllWidgets(context);
+
             SharedPreferences prefs = context.getSharedPreferences(AlarmHelper.PREFS_NAME, Context.MODE_PRIVATE);
             String slotsJson = prefs.getString(AlarmHelper.KEY_TIMETABLE_JSON, null);
             if (slotsJson != null && !slotsJson.isEmpty()) {

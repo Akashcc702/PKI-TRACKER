@@ -82,6 +82,11 @@
         <button class="export-btn" onclick="openShareModal()"><i class="fa-solid fa-share-nodes"></i> <span>Share</span></button>
         <button class="export-btn" onclick="exportCSV()"><i class="fa-solid fa-download"></i> <span>Export</span></button>
 
+        <!-- URGE SOS QUICK RESCUE BUTTON (#2) -->
+        <button class="sos-quick-btn" id="sos-quick-btn" onclick="openSosModal()" title="AI Addiction / Urge SOS Rescue">
+          <span>🛡️ SOS</span>
+        </button>
+
         <!-- SOUND & ALERT MENU BUTTON -->
         <div class="sound-menu-wrapper" id="sound-menu-wrapper">
           <button class="sound-menu-btn" id="sound-menu-btn" onclick="toggleSoundMenu(event)" title="Alarms & Sound Control">
@@ -170,6 +175,7 @@
 
     <div id="tab-tracker" class="tab-content active">
       <div class="score-strip" id="score-strip"></div>
+      <div class="target-offers-strip" id="target-offers-strip"></div>
       <div class="grid-container">
         <div class="grid-scroll-hint"><i class="fa-solid fa-arrow-right"></i> Scroll to see all days</div>
         <div class="table-wrap">
@@ -186,10 +192,19 @@
     </div>
 
     <div id="tab-tasks" class="tab-content">
-      <div class="tasks-header">
-        <h2 class="section-heading">5 Daily Achieve Tasks</h2>
-        <p class="section-sub">Track your 5 most important tasks for each day this week</p>
+      <div class="tasks-header" style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+        <div>
+          <h2 class="section-heading">🎯 5 Tasks + Today Target (6 Required)</h2>
+          <p class="section-sub">Enter all <b>5 Tasks + Today Target (5+1=6)</b> to permanently stop the 9 AM alarm. Below them: your <b>5 Fixed Habits</b> from Settings.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="s-btn primary" onclick="generateGeminiMorningPlan()"><i class="fa-solid fa-brain"></i> AI Plan (#4)</button>
+          <button class="s-btn" style="border:1px solid var(--accent);color:var(--accent2)" onclick="aiRebuildTimeTable('tasks')"><i class="fa-solid fa-wand-magic-sparkles"></i> Sync Time Table</button>
+          <button class="s-btn" style="border:1px solid #f59e0b;color:#f59e0b" onclick="rolloverYesterdayTasks()"><i class="fa-solid fa-rotate-right"></i> Rollover (#8)</button>
+          <button class="s-btn" style="border:1px solid rgba(255,255,255,0.2)" onclick="openCore5HabitsModal()"><i class="fa-solid fa-lock"></i> Settings 5 Habits</button>
+        </div>
       </div>
+      <div id="morning-ai-plan-box" class="ai-plan-banner" style="display:none"></div>
       <div class="tasks-week-grid" id="tasks-week-grid"></div>
       <div class="notes-section">
         <h3 style="font-family:var(--font-display);font-size:13px;color:var(--text);margin-bottom:12px">Daily Journal Notes</h3>
@@ -208,6 +223,25 @@
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="s-btn primary" onclick="addTimeSlot()"><i class="fa-solid fa-plus"></i> Add Slot</button>
             <button class="s-btn" style="border:1px solid #10b981;color:#10b981" onclick="saveAndSyncTimeTable(true)"><i class="fa-solid fa-bell"></i> Save Reminders</button>
+          </div>
+        </div>
+
+        <!-- AI Dynamic Time Table Re-Planner Box (Point 5b) -->
+        <div class="ai-timetable-box">
+          <div style="font-weight:700;font-size:12.5px;color:var(--text);margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span><i class="fa-solid fa-wand-magic-sparkles" style="color:var(--accent2)"></i> AI Smart Time Table & Situation Planner (30m Window Notifier)</span>
+            <button type="button" class="s-btn" style="padding:4px 8px;font-size:10.5px;border:1px solid #10b981;color:#10b981" onclick="testTimetable4SlotNow()">
+              <i class="fa-solid fa-paper-plane"></i> Test 4-Slot Msg
+            </button>
+          </div>
+          <textarea id="ai-situation-input" class="ai-situation-textarea" rows="2" placeholder="ಇಂದಿನ ಪರಿಸ್ಥಿತಿ ಬರೆಯಿರಿ (e.g. ಇಂದು ಕಾಲೇಜು ರಜೆ / ಸ್ವಲ್ಪ ಜ್ವರ / 4 ಗಂಟೆ ಎಕ್ಸಾಂ ಓದಬೇಕು)..."></textarea>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+            <button type="button" class="s-btn primary" onclick="aiRebuildTimeTable('situation')"><i class="fa-solid fa-sparkles"></i> AI Plan by Situation</button>
+            <button type="button" class="s-btn" style="border:1px solid var(--accent);color:var(--accent2)" onclick="aiRebuildTimeTable('before_tasks')"><i class="fa-solid fa-sun"></i> Baseline Routine</button>
+            <button type="button" class="s-btn" style="border:1px solid #05f58e;color:#05f58e" onclick="aiRebuildTimeTable('tasks')"><i class="fa-solid fa-list-check"></i> Update from 5+1 Tasks</button>
+          </div>
+          <div style="font-size:10.5px;color:var(--text3);margin-top:6px">
+            Every 30 mins (7 AM–10 PM), Android shows Past + NOW + Next 2 slots with your custom distinct message tone. All slots stay editable below!
           </div>
         </div>
 
@@ -251,10 +285,19 @@
     <div id="tab-stats" class="tab-content">
       <div class="stats-top-cards" id="stats-top-cards"></div>
       <div style="margin-bottom:20px">
-        <h3 style="font-family:var(--font-display);font-size:13px;color:var(--text);margin-bottom:12px">
-          <i class="fa-solid fa-robot" style="color:var(--accent2);margin-right:6px"></i> AI Coach
-        </h3>
-        <p class="section-sub" style="margin-bottom:12px">Personalized insights based on your last 30 days of data</p>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+          <div>
+            <h3 style="font-family:var(--font-display);font-size:13px;color:var(--text);margin-bottom:2px">
+              <i class="fa-solid fa-robot" style="color:var(--accent2);margin-right:6px"></i> Gemini AI Coach, Audit & Relapse Guard (#4, #7)
+            </h3>
+            <p class="section-sub" style="margin-bottom:0">AI insights, Night Grade & Danger-Zone predictions</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="s-btn primary" onclick="runGeminiNightAudit()"><i class="fa-solid fa-moon"></i> AI Night Audit (#4)</button>
+            <button class="s-btn" style="border:1px solid #ef4444;color:#f87171" onclick="runGeminiRelapsePredictor()"><i class="fa-solid fa-shield-virus"></i> Relapse Guard (#7)</button>
+          </div>
+        </div>
+        <div id="gemini-stats-output" class="ai-plan-banner" style="display:none;margin-bottom:12px"></div>
         <div id="ai-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px"></div>
       </div>
       <div style="margin-bottom:20px">
@@ -467,9 +510,115 @@
             <button class="s-btn" style="border:1px solid var(--accent);color:var(--accent)" onclick="saveAlarmSettings(true)">
               <i class="fa-solid fa-arrows-rotate"></i> Re-Sync Alarms
             </button>
+            <button class="s-btn" style="border:1px solid #f59e0b;color:#f59e0b" onclick="checkAndroidPopupPermission()">
+              <i class="fa-solid fa-up-right-from-square"></i> Popup Permission
+            </button>
           </div>
           <div id="alarm-status-banner" style="font-size:11px;color:var(--text3);margin-top:8px">
             ⚡ Alarms scheduled natively in Android OS (0 battery drain).
+          </div>
+        </div>
+
+        <!-- SETTINGS CARD: 5 COMPULSORY FIXED DAILY HABITS (SHOWS UNDER 5+1) -->
+        <div class="settings-card">
+          <div class="settings-card-title">
+            <i class="fa-solid fa-lock" style="color:#05f58e"></i> 5 Compulsory Daily Habits (Tasks Default)
+          </div>
+          <p style="font-size:12px;color:var(--text2);margin-bottom:10px;line-height:1.45">
+            All 5 habits must be filled here. They appear read-only by default below <b>5 Tasks + Today Target (6)</b> every day and can only be edited here.
+          </p>
+          <div id="settings-core5-preview" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px"></div>
+          <button class="s-btn primary" onclick="openCore5HabitsModal()">
+            <i class="fa-solid fa-pen-to-square"></i> Edit 5 Compulsory Habits (Modal)
+          </button>
+        </div>
+
+        <!-- SETTINGS CARD: GEMINI AI KEY & 3-YEAR BACKUP VAULT (#2, #9, #10) -->
+        <div class="settings-card">
+          <div class="settings-card-title">
+            <i class="fa-solid fa-robot" style="color:var(--accent2)"></i> Gemini AI API &amp; 3-Year Backup Vault
+          </div>
+          <div style="margin-bottom:12px">
+            <label style="font-size:11px;color:var(--text3);display:block;margin-bottom:5px">Google AI Studio Gemini API Key (Model: <code>gemini-4-hydrogen</code>):</label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input type="password" id="gemini-api-key-input" class="s-input" style="flex:1;min-width:160px" placeholder="Paste Gemini API Key (AIza...)">
+              <button class="s-btn primary" onclick="saveGeminiApiKey()">Save Key</button>
+              <button class="s-btn" style="border:1px solid var(--accent);color:var(--accent2)" onclick="testGeminiConnection()">Test AI</button>
+            </div>
+            <div id="gemini-key-status" style="font-size:11px;color:var(--text3);margin-top:5px">Offline fallback ready; add Gemini Key for live AI coaching.</div>
+          </div>
+
+          <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px">
+            <div style="font-weight:600;font-size:12px;color:var(--text)">💾 Feature #10 &amp; #9: Zero-Loss Vault &amp; Sleep Wind-Down</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="s-btn primary" onclick="exportFullBackupVault()"><i class="fa-solid fa-file-shield"></i> Export 3-Yr Vault JSON</button>
+              <button class="s-btn" style="border:1px solid #10b981;color:#10b981" onclick="triggerImportBackupVault()"><i class="fa-solid fa-upload"></i> Restore Vault</button>
+              <button class="s-btn" style="border:1px solid #818cf8;color:#818cf8" onclick="openWindDownModal()"><i class="fa-solid fa-bed"></i> Sleep Wind-Down (9:45 PM)</button>
+            </div>
+            <input type="file" id="web-restore-vault-input" accept=".json" style="display:none" onchange="onWebRestoreVaultFile(event)">
+            <div id="vault-backup-status" style="font-size:10.5px;color:var(--text3)">Auto-backup keeps your streak, 5+1 tasks, habits &amp; key safe across 3+ years.</div>
+          </div>
+        </div>
+
+        <!-- SETTINGS CARD: 30-MIN WATCH CHIME (7AM-10PM) & TIMETABLE MESSAGE TONE (Point 4 & 5b) -->
+        <div class="settings-card">
+          <div class="settings-card-title">
+            <i class="fa-solid fa-stopwatch" style="color:#ffbe3d"></i> 30-Min Watch Chime &amp; Message Tone (7 AM – 10 PM)
+          </div>
+
+          <!-- Watch Chime (Point 4) -->
+          <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:12px;margin-bottom:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <div style="font-weight:600;font-size:12.5px;color:var(--text)">⌚ 30-Min Watch Chime (07:00 AM – 10:00 PM)</div>
+              <label class="switch-toggle">
+                <input type="checkbox" id="watch-chime-toggle" checked onchange="saveHalfHourSettings(true)">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:11.5px;color:var(--text2)">
+              <span>Hour-Count Pips (e.g. 9:00 AM = 9 soft pips, :30 = 1)</span>
+              <label class="switch-toggle">
+                <input type="checkbox" id="watch-hourcount-toggle" checked onchange="saveHalfHourSettings(true)">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <select id="watch-chime-select" class="s-input" style="flex:1;min-width:150px;padding:6px 8px;font-size:12px" onchange="saveHalfHourSettings(true)">
+                <option value="watch_classic">⌚ 1. Soft Digital Watch Beep</option>
+                <option value="zen_chime">🧘 2. Gentle Zen Chime</option>
+                <option value="wood_tap">🪵 3. Warm Woodblock Tap</option>
+                <option value="water_drop">💧 4. Crystal Water Drop</option>
+                <option value="mellow_bell">🔔 5. Mellow Harmonic Bell</option>
+                <option value="custom" id="chime-custom-opt">🎵 6. Custom Imported Audio</option>
+              </select>
+              <button class="s-btn" style="padding:6px 10px;border:1px solid var(--accent);color:var(--accent2)" onclick="previewChimePreset()"><i class="fa-solid fa-play"></i> Preview</button>
+              <button class="s-btn" style="padding:6px 10px;border:1px solid #10b981;color:#10b981" onclick="importCustomAudio('chime')"><i class="fa-solid fa-folder-open"></i> Import</button>
+              <button class="s-btn primary" style="padding:6px 10px" onclick="testWatchChimeNow()">Test Now</button>
+            </div>
+          </div>
+
+          <!-- Timetable 4-Slot 30-Min Message Tone (Point 5b) -->
+          <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:10px;padding:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <div style="font-weight:600;font-size:12.5px;color:var(--text)">📩 30-Min 4-Activity Routine Message &amp; Custom Tone</div>
+              <label class="switch-toggle">
+                <input type="checkbox" id="tt-msg-30m-toggle" checked onchange="saveHalfHourSettings(true)">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <select id="tt-msg-sound-select" class="s-input" style="flex:1;min-width:150px;padding:6px 8px;font-size:12px" onchange="saveHalfHourSettings(true)">
+                <option value="tt_crystal">✨ 1. Crystal Triple Msg (Non-SMS)</option>
+                <option value="tt_marimba">🎹 2. Focus Marimba Double</option>
+                <option value="tt_pulse">💎 3. Crisp Futuristic Ping</option>
+                <option value="tt_kalimba">🪕 4. Soft Kalimba Pluck</option>
+                <option value="tt_windchime">🎐 5. Rising Windchime</option>
+                <option value="custom" id="tt-custom-opt">🎵 6. Custom Imported Tone</option>
+              </select>
+              <button class="s-btn" style="padding:6px 10px;border:1px solid var(--accent);color:var(--accent2)" onclick="previewTimetableMsgPreset()"><i class="fa-solid fa-play"></i> Preview</button>
+              <button class="s-btn" style="padding:6px 10px;border:1px solid #10b981;color:#10b981" onclick="importCustomAudio('timetable')"><i class="fa-solid fa-folder-open"></i> Import</button>
+              <button class="s-btn primary" style="padding:6px 10px" onclick="testTimetable4SlotNow()">Test Msg</button>
+            </div>
           </div>
         </div>
       </div>
@@ -569,6 +718,101 @@
         <button class="s-btn" onclick="closeModal('habit-picker-modal')">Cancel</button>
       </div>
     </div>
+  </div>
+
+  <!-- Compulsory 5 Daily Habits Modal (Settings Only Editor - Point 1 Update) -->
+  <div class="modal" id="core5-habits-modal">
+    <div class="modal-content" style="max-width:440px">
+      <div class="modal-header">
+        <h3>🔒 5 Compulsory Daily Habits</h3>
+        <button class="modal-close" onclick="closeModal('core5-habits-modal')">×</button>
+      </div>
+      <div class="modal-body" style="padding:14px 16px">
+        <p style="font-size:12px;color:var(--text2);margin-bottom:12px">
+          All <b>5 habits</b> are compulsory. They appear automatically below your <b>5+1 Tasks</b> every morning (read-only there; change only here).
+        </p>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <input class="s-input" id="c5-habit-1" placeholder="Compulsory Habit 1 (required)...">
+          <input class="s-input" id="c5-habit-2" placeholder="Compulsory Habit 2 (required)...">
+          <input class="s-input" id="c5-habit-3" placeholder="Compulsory Habit 3 (required)...">
+          <input class="s-input" id="c5-habit-4" placeholder="Compulsory Habit 4 (required)...">
+          <input class="s-input" id="c5-habit-5" placeholder="Compulsory Habit 5 (required)...">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="s-btn primary" onclick="saveCore5HabitsModal()"><i class="fa-solid fa-check"></i> Save All 5 Habits</button>
+        <button class="s-btn" onclick="closeModal('core5-habits-modal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Anti-Addiction Urge SOS Modal (#2) -->
+  <div class="modal" id="sos-modal">
+    <div class="modal-content" style="max-width:430px">
+      <div class="modal-header">
+        <h3>🛡️ AI Anti-Addiction Urge SOS</h3>
+        <button class="modal-close" onclick="closeSosModal()">×</button>
+      </div>
+      <div class="modal-body" style="padding:16px;text-align:center">
+        <div class="sos-timer-ring" id="sos-timer-ring">60s</div>
+        <div style="font-size:12px;color:var(--accent2);margin-bottom:10px" id="sos-phase-label">Breathe slowly · Cravings fade in 60 seconds</div>
+        <div id="sos-ai-guidance" class="sos-ai-box">Loading Gemini Discipline Shield...</div>
+        <div style="display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap">
+          <button class="s-btn primary" onclick="startSosTimer()"><i class="fa-solid fa-play"></i> Restart 60s Rescue</button>
+          <button class="s-btn" style="border:1px solid #05f58e;color:#05f58e" onclick="fetchGeminiSosRescue()"><i class="fa-solid fa-bolt"></i> Fresh AI Push</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10 PM Sleep Wind-Down Shield Modal (#9) -->
+  <div class="modal" id="winddown-modal">
+    <div class="modal-content" style="max-width:420px">
+      <div class="modal-header">
+        <h3>😴 10 PM Sleep Wind-Down Shield</h3>
+        <button class="modal-close" onclick="closeModal('winddown-modal')">×</button>
+      </div>
+      <div class="modal-body" style="padding:14px 16px">
+        <p style="font-size:12px;color:var(--text2);margin-bottom:10px">Prepare for <b>10 PM – 5 AM Sleep</b> and lock in your Streak:</p>
+        <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px">
+          <label class="winddown-check"><input type="checkbox" id="wd-water"> 💧 Finished 4L Water target</label>
+          <label class="winddown-check"><input type="checkbox" id="wd-tasks"> ✅ All Today habits &amp; 5+1 Tasks reviewed</label>
+          <label class="winddown-check"><input type="checkbox" id="wd-phone"> 📵 Phone Do-Not-Disturb / away from bed</label>
+        </div>
+        <div id="wd-tomorrow-tip" style="margin-top:12px;padding:10px;border-radius:8px;background:rgba(110,86,255,0.1);font-size:11.5px;color:var(--accent2)"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="s-btn primary" onclick="completeWindDown()">Complete Wind-Down (+10 XP)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Persistent Draggable AI Chatbot Icon + Compact 1/6th Chat Drawer (Point 5c) -->
+  <div id="ai-fab-btn" class="ai-fab-btn" title="AI Mentor Bot (Drag anywhere, tap to chat)">
+    <i class="fa-solid fa-robot"></i>
+    <span class="ai-fab-badge">AI</span>
+  </div>
+
+  <div id="ai-chat-drawer" class="ai-chat-drawer">
+    <div class="ai-chat-hdr">
+      <div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:11.5px;color:#fff">
+        <i class="fa-solid fa-sparkles" style="color:#05f58e"></i>
+        <span>Discipline Gemini Bot</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button type="button" class="ai-chat-icon-btn" onclick="sendQuickChatPrompt('Urge hitting, motivate me sharply!')" title="Urge SOS">🛡️</button>
+        <button type="button" class="ai-chat-icon-btn" onclick="sendQuickChatPrompt('Guide me on today 5+1 tasks!')" title="Plan Today">🎯</button>
+        <button type="button" class="ai-chat-icon-btn" onclick="toggleAiChatSize()" id="ai-chat-expand-btn" title="Toggle 1/6th or Expanded size">⤢</button>
+        <button type="button" class="ai-chat-icon-btn" onclick="toggleAiChatbot(false)" title="Minimize">&times;</button>
+      </div>
+    </div>
+    <div id="ai-chat-messages" class="ai-chat-messages">
+      <div class="ai-msg bot">ನಮಸ್ಕಾರ! ನಿಮ್ಮ 5+1 Tasks, Target, Time Table ಅಥವಾ Addiction Urge ಬಗ್ಗೆ ಏನು ಬೇಕಾದರೂ ಕೇಳಿ.</div>
+    </div>
+    <form class="ai-chat-input-row" onsubmit="handleAiChatSubmit(event)">
+      <input type="text" id="ai-chat-input" class="ai-chat-input" placeholder="Ask Gemini Coach (Kannada / English)..." autocomplete="off">
+      <button type="submit" class="ai-chat-send-btn"><i class="fa-solid fa-paper-plane"></i></button>
+    </form>
   </div>
 
   <!-- Mobile Bottom Navigation Bar -->

@@ -147,11 +147,24 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
         // Open App Intent
         Intent openAppIntent = new Intent(this, MainActivity.class);
         openAppIntent.setAction(ACTION_STOP_ALARM);
+        openAppIntent.putExtra("open_tab", ("night".equals(type) || "snooze_night".equals(type)) ? "tracker" : "tasks");
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent openPendingIntent = PendingIntent.getActivity(
             this,
             2001,
             openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
+        );
+
+        Intent fullPopupIntent = new Intent(this, AlarmPopupActivity.class);
+        fullPopupIntent.putExtra(AlarmReceiver.EXTRA_TYPE, type);
+        fullPopupIntent.putExtra("alarm_title", title);
+        fullPopupIntent.putExtra("alarm_message", message);
+        fullPopupIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent fullPendingIntent = PendingIntent.getActivity(
+            this,
+            2003,
+            fullPopupIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
         );
 
@@ -169,15 +182,15 @@ public class AlarmSoundService extends Service implements TextToSpeech.OnInitLis
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle(title)
             .setContentText(message)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(message + "\n\n👉 Tap here to Open App & Turn Alarm OFF."))
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(message + "\n\n👉 Tap here to Open App & Pause Alarm."))
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(true)
             .setContentIntent(openPendingIntent)
-            .setFullScreenIntent(openPendingIntent, true)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Alarm", dismissPendingIntent)
+            .setFullScreenIntent(fullPendingIntent, true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Pause Alarm", dismissPendingIntent)
             .addAction(android.R.drawable.ic_menu_view, "Open App", openPendingIntent);
 
         Notification notification = builder.build();

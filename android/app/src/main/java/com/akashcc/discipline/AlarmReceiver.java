@@ -21,10 +21,14 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
+import java.util.Calendar;
+import java.util.TimeZone;
 
 public class AlarmReceiver extends BroadcastReceiver {
     private static final String TAG = "AlarmReceiver";
     public static final String TIMETABLE_CHANNEL_ID = "daily_discipline_timetable_channel_v2";
+    public static final String TIMETABLE_4SLOT_CHANNEL_ID = "daily_discipline_tt_4slot_silent_v1";
+    public static final String WINDDOWN_CHANNEL_ID = "daily_discipline_winddown_channel_v1";
 
     public static final String EXTRA_TYPE = "alarm_type";
     public static final String EXTRA_CUSTOM_SOUND = "custom_sound";
@@ -33,28 +37,31 @@ public class AlarmReceiver extends BroadcastReceiver {
     public static final String EXTRA_TIMETABLE_TIME = "timetable_time";
 
     public static final String TYPE_MORNING = "morning";
+    public static final String TYPE_MORNING_RESUME = "morning_resume";
     public static final String TYPE_NIGHT = "night";
     public static final String TYPE_SNOOZE_NIGHT = "snooze_night";
     public static final String TYPE_TIMETABLE = "timetable";
+    public static final String TYPE_HALF_HOUR_TICK = "half_hour_tick";
+    public static final String TYPE_WINDDOWN = "winddown";
     public static final String TYPE_TEST = "test";
+    public static final String TYPE_TEST_CHIME = "test_chime";
+    public static final String TYPE_TEST_4SLOT = "test_4slot";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
 
-        // Dismiss action from notification button
         if ("com.akashcc.discipline.ACTION_DISMISS_ALARM".equals(intent.getAction())) {
             AlarmSoundService.stopAlarm(context);
             return;
         }
 
-        // Acquire temporary wake lock to ensure notification & sound are processed
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         PowerManager.WakeLock wakeLock = null;
         if (pm != null) {
             try {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "discipline:receiver_wakelock");
-                wakeLock.acquire(3 * 60 * 1000L); // 3 minutes safety
+                wakeLock.acquire(3 * 60 * 1000L);
             } catch (Throwable ignored) {}
         }
 
@@ -76,49 +83,44 @@ public class AlarmReceiver extends BroadcastReceiver {
             customSound = AlarmHelper.getAlarmSoundType(context);
         }
 
-        // ── 1. MORNING / NIGHT / SNOOZE DISCIPLINE NOTIFICATION MESSAGES ──
-        if (TYPE_MORNING.equals(type) || TYPE_NIGHT.equals(type) || TYPE_SNOOZE_NIGHT.equals(type)) {
-            // Check Rule 2: Notification Toggle (User: "2. menu option not alaram togle, notification toggle")
+        // ── 1. MORNING 9 AM ALARM & EXIT-RESUME (5 TASKS + 1 TODAY TARGET = 6 RULE) ──
+        if (TYPE_MORNING.equals(type) || TYPE_MORNING_RESUME.equals(type)) {
             if (!AlarmHelper.isDisciplineAlertsEnabled(context)) {
-                Log.d(TAG, "Discipline notifications disabled by user toggle -> skipping.");
+                AlarmHelper.scheduleDailyAlarms(context);
+                return;
+            }
+            if (!AlarmHelper.shouldTriggerMorningAlarm(context)) {
+                AlarmHelper.scheduleDailyAlarms(context);
                 return;
             }
 
-            // User Rule: "1 messege - ಇನ್ನೊಂದು message ಗೆ minimum time 10 ನಿಮಿಷ (1 message ಬಂದ ಮೇಲೆ next minimum 10 minuts ಆದಮೇಲೆ ಏನೊಣದು message ಇದ್ದರೆ ಬರಬೇಕು)"
-            if (!AlarmHelper.canSendNotification(context)) {
-                Log.d(TAG, "Notification rate-limited: 10 minutes interval has not elapsed yet.");
-                return;
-            }
-
-            // User Rule: "alaram and notification sound off ಇದ್ದರೂ if ಇದು on ಇದ್ದರೆ work ಆಗೋತರ ಮಾಡು"
-            // If Master Sound is ON -> plays sound & alarm. If Master Sound is OFF -> delivers message silently on screen!
+            AlarmHelper.markMorningAlarmTriggeredToday(context);
             boolean playSound = AlarmHelper.isMasterSoundEnabled(context);
 
-            if (TYPE_MORNING.equals(type)) {
-                // Check if user already opened app before 9:00 AM today!
-                if (!AlarmHelper.shouldTriggerMorningAlarm(context)) {
-                    AlarmHelper.scheduleDailyAlarms(context);
-                    return;
-                }
+            String title = TYPE_MORNING_RESUME.equals(type)
+                ? "🚨 Finish 5+1 Tasks Before Exiting!"
+                : "🌅 9 AM Discipline Check (5 Tasks + Target)";
+            String msg = TYPE_MORNING_RESUME.equals(type)
+                ? "ನೀವು ಇಂದಿನ 5 Tasks + Today Target (6) ಎಂಟರ್ ಮಾಡದೆ ಹೊರಬಂದಿದ್ದೀರಿ! ಒಳಗೆ ಹೋಗಿ ತುಂಬುವವರೆಗೂ ಅಲರಂ ನಿಲ್ಲುವುದಿಲ್ಲ."
+                : "ಇಂದಿನ 5 Tasks + 1 Today Target (6 ಬಾಕ್ಸ್) ಎಂಟರ್ ಮಾಡಿ ಆ್ಯಪ್ ಓಪನ್ ಇಟ್ಟು ಅಲರಂ ನಿಲ್ಲಿಸಿ.";
 
-                AlarmHelper.recordNotificationSent(context);
-                dispatchDirectAlarm(
-                    context,
-                    TYPE_MORNING,
-                    "🌅 Morning Discipline Check",
-                    "ನೀವು ಇಂದಿನ ದಿನದ ಶಿಸ್ತನ್ನು ಪ್ರಾರಂಭಿಸಲು ಆ್ಯಪ್ ಓಪನ್ ಮಾಡಿಲ್ಲ! ಓಪನ್ ಮಾಡಿ ನಿಮ್ಮ ಸ್ಟ್ರೀಕ್ ಉಳಿಸಿ.",
-                    customSound,
-                    playSound
-                );
-                AlarmHelper.scheduleDailyAlarms(context);
+            dispatchDirectAlarm(context, TYPE_MORNING, title, msg, customSound, playSound, "tasks");
+            AlarmHelper.scheduleDailyAlarms(context);
 
-            } else if (TYPE_NIGHT.equals(type)) {
-                // Check if all habits for today are completed!
+        // ── 2. NIGHT 9 PM & SNOOZE REMINDERS (10-MINUTE COOLDOWN ENFORCED) ──
+        } else if (TYPE_NIGHT.equals(type) || TYPE_SNOOZE_NIGHT.equals(type)) {
+            if (!AlarmHelper.isDisciplineAlertsEnabled(context)) return;
+            if (!AlarmHelper.canSendNotification(context)) {
+                Log.d(TAG, "Notification rate-limited: 10 minutes cooldown active.");
+                return;
+            }
+
+            boolean playSound = AlarmHelper.isMasterSoundEnabled(context);
+            if (TYPE_NIGHT.equals(type)) {
                 if (!AlarmHelper.shouldTriggerNightAlarm(context)) {
                     AlarmHelper.scheduleDailyAlarms(context);
                     return;
                 }
-
                 AlarmHelper.recordNotificationSent(context);
                 dispatchDirectAlarm(
                     context,
@@ -126,12 +128,11 @@ public class AlarmReceiver extends BroadcastReceiver {
                     "🌙 Night Habit Check-In",
                     "ಇಂದಿನ ನಿಮ್ಮ ಹ್ಯಾಬಿಟ್‌ಗಳು ಇನ್ನೂ ಪೂರ್ತಿ ಆಗಿಲ್ಲ! ನಿಮ್ಮ Streak ಉಳಿಸಲು ಈಗಲೇ ಭರ್ತಿ ಮಾಡಿ.",
                     customSound,
-                    playSound
+                    playSound,
+                    "tracker"
                 );
                 AlarmHelper.scheduleDailyAlarms(context);
-
-            } else if (TYPE_SNOOZE_NIGHT.equals(type)) {
-                // 10-minute cool-down reminder message if habits are still unfilled!
+            } else {
                 if (AlarmHelper.shouldTriggerNightAlarm(context)) {
                     AlarmHelper.recordNotificationSent(context);
                     dispatchDirectAlarm(
@@ -140,52 +141,85 @@ public class AlarmReceiver extends BroadcastReceiver {
                         "⏰ Reminder: Fill Today's Habits!",
                         "ನೀವು ಹ್ಯಾಬಿಟ್ ಭರ್ತಿ ಮಾಡದೆ ಆ್ಯಪ್ ಮುಚ್ಚಿದ್ದೀರಿ! ಕೇವಲ 1 ನಿಮಿಷದಲ್ಲಿ ಭರ್ತಿ ಮಾಡಿ.",
                         customSound,
-                        playSound
+                        playSound,
+                        "tracker"
                     );
                 }
             }
 
-        // ── 2. ROUTINE / TIME TABLE NOTIFICATION & BRIEF ALARM ──
+        // ── 3. INDIVIDUAL TIME TABLE SLOT ALERT (1-3s BRIEF ALERT) ──
         } else if (TYPE_TIMETABLE.equals(type)) {
-            // Check Rule 3: Routine Notification & Alarm Toggle
-            // Rule: "ಇದು alaram and notification sound toogle off ಇದ್ದರೂ work ಮಾಡಬೇಕು if ಇದರ button on ಇದ್ದರೆ"
-            // (Works EVEN IF Master Sound is OFF, provided Routine toggle is ON!)
-            if (!AlarmHelper.isRoutineAlertsEnabled(context)) {
-                Log.d(TAG, "Routine alerts disabled by user toggle -> skipping.");
-                return;
-            }
-
+            if (!AlarmHelper.isRoutineAlertsEnabled(context)) return;
             String title = intent.getStringExtra(EXTRA_TIMETABLE_TITLE);
             String tag = intent.getStringExtra(EXTRA_TIMETABLE_TAG);
             String time = intent.getStringExtra(EXTRA_TIMETABLE_TIME);
 
-            // Show high priority routine notification
             showTimeTableNotification(context, title, tag, time);
+            playBriefRoutineAlert(context, 2000L);
 
-            // Play brief 1-3 seconds alarm alert tone (Rule: "routine alaram time range 1-3 seconds only")
-            playBriefRoutineAlert(context, 2000L); // 2 seconds
+        // ── 4. UNIFIED 30-MIN TICK (WATCH CHIME 7AM-10PM + 4-ACTIVITY TIME TABLE MSG) ──
+        } else if (TYPE_HALF_HOUR_TICK.equals(type)) {
+            AlarmHelper.scheduleNextHalfHourTick(context);
+            if (!isWithin7amTo10pmIST()) {
+                return;
+            }
+            boolean masterOn = AlarmHelper.isMasterSoundEnabled(context);
+            boolean playChimeNow = masterOn && AlarmHelper.isChimeEnabled(context);
+            if (playChimeNow) {
+                SoundEngine.playWatchChime(context, AlarmHelper.getChimeSound(context), AlarmHelper.isChimeHourCount(context));
+            }
 
-        // ── 3. TEST ALARM ──
+            boolean showTtMsg = AlarmHelper.isTimetableMsgEnabled(context) && AlarmHelper.isRoutineAlertsEnabled(context);
+            if (showTtMsg) {
+                showFourSlotWindowNotification(context);
+                long delayTone = playChimeNow ? 1900L : 50L;
+                new Handler(Looper.getMainLooper()).postDelayed(() ->
+                    SoundEngine.playTimetableMessageTone(context, AlarmHelper.getTimetableMsgSound(context)),
+                    delayTone
+                );
+            }
+
+        // ── 5. SLEEP WIND-DOWN 9:45 PM (#9) ──
+        } else if (TYPE_WINDDOWN.equals(type)) {
+            if (AlarmHelper.isDisciplineAlertsEnabled(context)) {
+                showWindDownNotification(context);
+            }
+            AlarmHelper.scheduleDailyAlarms(context);
+
+        // ── 6. TEST ACTIONS ──
         } else if (TYPE_TEST.equals(type)) {
             boolean playSound = AlarmHelper.isMasterSoundEnabled(context);
             dispatchDirectAlarm(
                 context,
                 TYPE_TEST,
-                "🔔 Test Notification & Alert",
-                "✅ Sound and Notification are working properly!",
+                "🔔 Test Notification & Popup Alert",
+                "✅ Sound, Popup Notification & Tasks Lock ready!",
                 customSound,
-                playSound
+                playSound,
+                "tasks"
             );
+        } else if (TYPE_TEST_CHIME.equals(type)) {
+            SoundEngine.playWatchChime(context, AlarmHelper.getChimeSound(context), AlarmHelper.isChimeHourCount(context));
+        } else if (TYPE_TEST_4SLOT.equals(type)) {
+            showFourSlotWindowNotification(context);
+            SoundEngine.playTimetableMessageTone(context, AlarmHelper.getTimetableMsgSound(context));
         }
     }
 
-    private void dispatchDirectAlarm(Context context, String alarmType, String title, String message, String soundType, boolean playSound) {
+    private boolean isWithin7amTo10pmIST() {
+        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"));
+        int mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        return mins >= (7 * 60) && mins <= (22 * 60 + 5);
+    }
+
+    private void dispatchDirectAlarm(Context context, String alarmType, String title, String message, String soundType, boolean playSound, String openTab) {
         NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm != null) {
             AlarmSoundService.createNotificationChannel(nm);
 
             Intent openAppIntent = new Intent(context, MainActivity.class);
             openAppIntent.setAction(AlarmSoundService.ACTION_STOP_ALARM);
+            openAppIntent.putExtra("open_tab", openTab);
             openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent openPendingIntent = PendingIntent.getActivity(
                 context,
@@ -194,12 +228,15 @@ public class AlarmReceiver extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
             );
 
-            Intent dismissIntent = new Intent(context, AlarmReceiver.class);
-            dismissIntent.setAction("com.akashcc.discipline.ACTION_DISMISS_ALARM");
-            PendingIntent dismissPendingIntent = PendingIntent.getBroadcast(
+            Intent fullPopupIntent = new Intent(context, AlarmPopupActivity.class);
+            fullPopupIntent.putExtra(EXTRA_TYPE, alarmType);
+            fullPopupIntent.putExtra("alarm_title", title);
+            fullPopupIntent.putExtra("alarm_message", message);
+            fullPopupIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent fullPendingIntent = PendingIntent.getActivity(
                 context,
-                2002,
-                dismissIntent,
+                2003,
+                fullPopupIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
             );
 
@@ -207,32 +244,110 @@ public class AlarmReceiver extends BroadcastReceiver {
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
                 .setContentTitle(title)
                 .setContentText(message)
-                .setStyle(new NotificationCompat.BigTextStyle().bigText(message + (playSound ? "\n\n👉 Tap here to Open App & Turn Alarm OFF." : "\n\n👉 Tap to Open App.")))
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(message + "\n\n👉 Tap to Open App & Pause Alarm."))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(playSound)
                 .setAutoCancel(true)
                 .setContentIntent(openPendingIntent)
-                .setFullScreenIntent(openPendingIntent, playSound);
-
-            if (playSound) {
-                builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop Alarm", dismissPendingIntent);
-            }
-            builder.addAction(android.R.drawable.ic_menu_view, "Open App", openPendingIntent);
+                .setFullScreenIntent(fullPendingIntent, true)
+                .addAction(android.R.drawable.ic_menu_view, "Open App & Enter", openPendingIntent);
 
             nm.notify(AlarmSoundService.NOTIFICATION_ID, builder.build());
         }
 
-        // Only start loud ringing alarm service if playSound is true!
         if (playSound) {
             try {
                 AlarmSoundService.startAlarm(context, alarmType, title, message, soundType);
             } catch (Throwable t) {
-                Log.e(TAG, "Error starting AlarmSoundService, falling back to local ringtone: " + t.getMessage());
+                Log.e(TAG, "Error starting AlarmSoundService: " + t.getMessage());
                 playFallbackRingtone(context);
             }
         }
+    }
+
+    private void showFourSlotWindowNotification(Context context) {
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                TIMETABLE_4SLOT_CHANNEL_ID,
+                "30-Min Time Table Window",
+                NotificationManager.IMPORTANCE_HIGH
+            );
+            channel.setDescription("Displays Past, Current & Next 2 routine activities every 30 minutes");
+            // Keep Android channel silent because SoundEngine plays the user's custom distinct tone!
+            channel.setSound(null, null);
+            channel.enableVibration(true);
+            channel.setVibrationPattern(new long[]{0, 220, 120, 220});
+            nm.createNotificationChannel(channel);
+        }
+
+        String[] lines = AlarmHelper.buildFourSlotWindowLines(context);
+
+        Intent openAppIntent = new Intent(context, MainActivity.class);
+        openAppIntent.putExtra("open_tab", "timetable");
+        openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(
+            context,
+            3010,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
+        );
+
+        NotificationCompat.InboxStyle style = new NotificationCompat.InboxStyle()
+            .setBigContentTitle("⏱️ Time Table · 4-Slot Routine Window");
+        for (String line : lines) {
+            style.addLine(line);
+        }
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, TIMETABLE_4SLOT_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_recent_history)
+            .setContentTitle("⏱️ " + lines[1])
+            .setContentText("Next: " + lines[2])
+            .setStyle(style)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOnlyAlertOnce(false)
+            .setAutoCancel(true)
+            .setContentIntent(pi);
+
+        nm.notify(3010, builder.build());
+    }
+
+    private void showWindDownNotification(Context context) {
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel channel = new NotificationChannel(
+                WINDDOWN_CHANNEL_ID,
+                "10 PM Sleep Wind-Down Shield",
+                NotificationManager.IMPORTANCE_DEFAULT
+            );
+            channel.setDescription("9:45 PM gentle wind-down alert for 10PM-05AM sleep habit");
+            nm.createNotificationChannel(channel);
+        }
+
+        Intent openAppIntent = new Intent(context, MainActivity.class);
+        openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(
+            context,
+            3099,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
+        );
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, WINDDOWN_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("😴 9:45 PM Sleep Wind-Down Mode")
+            .setContentText("15 mins to 10:00 PM Sleep! Drink remaining water & put phone away.")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pi);
+
+        nm.notify(3099, builder.build());
     }
 
     private void playFallbackRingtone(Context context) {
@@ -253,7 +368,6 @@ public class AlarmReceiver extends BroadcastReceiver {
     }
 
     private void playBriefRoutineAlert(Context context, long durationMs) {
-        // Brief vibration (1-3 seconds)
         try {
             Vibrator v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {
@@ -265,14 +379,11 @@ public class AlarmReceiver extends BroadcastReceiver {
             }
         } catch (Throwable ignored) {}
 
-        // Brief sound (1-3 seconds) on STREAM_ALARM
         try {
             final ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_ALARM, 100);
             tg.startTone(ToneGenerator.TONE_PROP_PROMPT, (int) durationMs);
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                try {
-                    tg.release();
-                } catch (Throwable ignored) {}
+                try { tg.release(); } catch (Throwable ignored) {}
             }, durationMs + 200L);
         } catch (Throwable t) {
             playFallbackRingtone(context);
@@ -292,24 +403,15 @@ public class AlarmReceiver extends BroadcastReceiver {
             channel.setDescription("Reminders for scheduled daily routine slots");
             channel.enableVibration(true);
             channel.setVibrationPattern(new long[]{0, 500, 250, 500});
-
-            AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .build();
-            Uri notifUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
-            if (notifUri != null) {
-                channel.setSound(notifUri, audioAttributes);
-            }
-
             nm.createNotificationChannel(channel);
         }
 
         Intent openAppIntent = new Intent(context, MainActivity.class);
+        openAppIntent.putExtra("open_tab", "timetable");
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pendingIntent = PendingIntent.getActivity(
             context,
-            (int) System.currentTimeMillis(),
+            (int) (System.currentTimeMillis() % 100000),
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0)
         );
@@ -326,6 +428,6 @@ public class AlarmReceiver extends BroadcastReceiver {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent);
 
-        nm.notify((int) System.currentTimeMillis(), builder.build());
+        nm.notify((int) (System.currentTimeMillis() % 100000), builder.build());
     }
 }

@@ -46,6 +46,14 @@ const DAY_FULL  = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','
 const STATUS_CYCLE =  ['none','green','amber','red'];
 const STATUS_ICONS = { none:'·', green:'✓', amber:'~', red:'✗' };
 
+const DEFAULT_CORE5_HABITS = [
+  "Wake up on time & drink 1L warm water",
+  "Zero junk food / Clean nutrition today",
+  "Exercise, Stretch or Walk (30+ min)",
+  "No mindless scrolling / Limit screen distractions",
+  "Night Reflection & Prepare Next Day Plan"
+];
+
 function escapeHtml(str) {
   if (str == null) return '';
   return String(str)
@@ -140,6 +148,10 @@ let habits          = load('ddt_habits', DEFAULT_HABITS);
 let cellData        = load('ddt_data',   {});
 let cellNotes       = load('ddt_notes_cells', {});
 let taskData        = load('ddt_tasks',  {});
+let core5Habits     = load('ddt_core5_habits', [...DEFAULT_CORE5_HABITS]);
+let core5Progress   = load('ddt_core5_progress', {});
+let claimedOffers   = load('ddt_claimed_offers', {});
+let bonusXp         = load('ddt_bonus_xp', 0);
 let noteData        = load('ddt_notes',  {});
 let unlockedBadges  = load('ddt_badges', []);
 let lastLevel       = load('ddt_lastlevel', 1);
@@ -165,6 +177,9 @@ function load(key, fallback) {
 
 function save(key, val) {
   try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
+  if (typeof scheduleAutoVaultSave === 'function') {
+    scheduleAutoVaultSave();
+  }
   if (typeof scheduleCloudPush === 'function') {
     scheduleCloudPush();
   }
@@ -181,11 +196,16 @@ function getFullTrackerPayload() {
     cellData,
     cellNotes,
     taskData,
+    core5Habits,
+    core5Progress,
+    claimedOffers,
+    bonusXp,
     noteData,
     unlockedBadges,
     lastLevel,
     hadBrokenStreak,
-    lastReportWeek
+    lastReportWeek,
+    timeTableSlots: typeof timeTableSlots !== 'undefined' ? timeTableSlots : []
   };
 }
 
@@ -265,16 +285,28 @@ async function pullFromCloud(isInitial = false) {
         if (c.cellData && typeof c.cellData === 'object') cellData = c.cellData;
         if (c.cellNotes && typeof c.cellNotes === 'object') cellNotes = c.cellNotes;
         if (c.taskData && typeof c.taskData === 'object') taskData = c.taskData;
+        if (c.core5Habits && Array.isArray(c.core5Habits) && c.core5Habits.length === 5) core5Habits = c.core5Habits;
+        if (c.core5Progress && typeof c.core5Progress === 'object') core5Progress = c.core5Progress;
+        if (c.claimedOffers && typeof c.claimedOffers === 'object') claimedOffers = c.claimedOffers;
+        if (typeof c.bonusXp === 'number') bonusXp = c.bonusXp;
         if (c.noteData && typeof c.noteData === 'object') noteData = c.noteData;
         if (c.unlockedBadges && Array.isArray(c.unlockedBadges)) unlockedBadges = c.unlockedBadges;
         if (c.lastLevel) lastLevel = c.lastLevel;
         if (c.hadBrokenStreak !== undefined) hadBrokenStreak = c.hadBrokenStreak;
         if (c.lastReportWeek) lastReportWeek = c.lastReportWeek;
+        if (c.timeTableSlots && Array.isArray(c.timeTableSlots) && c.timeTableSlots.length) {
+          timeTableSlots = c.timeTableSlots;
+          localStorage.setItem('ddt_timetable_slots', JSON.stringify(timeTableSlots));
+        }
 
         localStorage.setItem('ddt_habits', JSON.stringify(habits));
         localStorage.setItem('ddt_data', JSON.stringify(cellData));
         localStorage.setItem('ddt_notes_cells', JSON.stringify(cellNotes));
         localStorage.setItem('ddt_tasks', JSON.stringify(taskData));
+        localStorage.setItem('ddt_core5_habits', JSON.stringify(core5Habits));
+        localStorage.setItem('ddt_core5_progress', JSON.stringify(core5Progress));
+        localStorage.setItem('ddt_claimed_offers', JSON.stringify(claimedOffers));
+        localStorage.setItem('ddt_bonus_xp', JSON.stringify(bonusXp));
         localStorage.setItem('ddt_notes', JSON.stringify(noteData));
         localStorage.setItem('ddt_badges', JSON.stringify(unlockedBadges));
         localStorage.setItem('ddt_lastlevel', JSON.stringify(lastLevel));
@@ -333,10 +365,24 @@ function getWeekDates(offset = 0) {
   });
 }
 
-function isoDate(d)  { return d.toISOString().split('T')[0]; }
+function parseLocalDate(d) {
+  if (d instanceof Date) return d;
+  if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d)) {
+    const [y, m, day] = d.slice(0, 10).split('-').map(Number);
+    return new Date(y, m - 1, day);
+  }
+  return new Date(d);
+}
+function isoDate(d) {
+  const dt = parseLocalDate(d);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 function isToday(d)  { return isoDate(d) === isoDate(new Date()); }
-function fmtShort(d) { return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }); }
-function fmtLong(d)  { return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); }
+function fmtShort(d) { return parseLocalDate(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }); }
+function fmtLong(d)  { return parseLocalDate(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }); }
 
 // ── STATUS HELPERS ────────────────────────────────────
 function getStatus(habitId, date) {
@@ -465,7 +511,7 @@ function calcStreak() {
 
 // ─ XP & LEVEL ────────────────────────────────────────
 function calculateXP() {
-  let xp = 0;
+  let xp = Number(bonusXp) || 0;
   Object.values(cellData).forEach(v => {
     if (v === 'green') xp += 10;
     else if (v === 'amber') xp += 5;
@@ -807,7 +853,10 @@ function renderAll() {
   updateStreakWidget();
   renderXPWidget();
 
-  if (activeTab === 'tracker')      renderTracker(dates);
+  if (activeTab === 'tracker') {
+    renderTracker(dates);
+    if (typeof renderTargetOffers === 'function') renderTargetOffers();
+  }
   if (activeTab === 'tasks')        renderTasks(dates);
   if (activeTab === 'timetable')    renderTimeTable();
   if (activeTab === 'calendar')     renderCalendar();
@@ -815,6 +864,9 @@ function renderAll() {
   if (activeTab === 'achievements') renderAchievements();
   if (activeTab === 'leaderboard')  renderLeaderboard();
   if (activeTab === 'settings')     renderSettings();
+  if (typeof evaluateTargetOffers === 'function') evaluateTargetOffers();
+  if (typeof checkMorning6Requirement === 'function') checkMorning6Requirement();
+  if (typeof syncAndroidWidget === 'function') syncAndroidWidget();
   checkAndNotifyHabitsCompletion();
 }
 
@@ -925,38 +977,92 @@ function addRipple(e, btn) {
   setTimeout(() => ripple.remove(), 600);
 }
 
-// ── TASKS TAB (Only TODAY editable) ──────────────────
+// ── TASKS TAB (5 Tasks + 1 Today Target = 6 + 5 Compulsory Habits) ─────────
 function renderTasks(dates) {
   renderTasksGrid(dates);
   renderNotesGrid(dates);
 }
 
 function getTasksForDay(dk) {
-  return taskData[dk] || Array.from({ length: 5 }, () => ({ text: '', done: false }));
+  let arr = taskData[dk];
+  if (!Array.isArray(arr)) {
+    arr = [];
+  }
+  while (arr.length < 6) {
+    arr.push({ text: '', done: false });
+  }
+  return arr;
+}
+
+function getCore5DayDone(dk) {
+  const arr = core5Progress[dk];
+  if (!Array.isArray(arr) || arr.length < 5) {
+    return [false, false, false, false, false];
+  }
+  return arr.slice(0, 5);
 }
 
 function renderTasksGrid(dates) {
+  const fixedHabits = Array.isArray(core5Habits) && core5Habits.length === 5 ? core5Habits : DEFAULT_CORE5_HABITS;
   document.getElementById('tasks-week-grid').innerHTML = dates.map(d => {
     const dk = isoDate(d);
-    const dayTasks = getTasksForDay(dk);
-    const doneCount = dayTasks.filter(t => t.done).length;
+    const dayItems = getTasksForDay(dk);
+    const typedCount = dayItems.slice(0, 6).filter(t => t.text && t.text.trim().length > 0).length;
+    const doneCount = dayItems.slice(0, 6).filter(t => t.done).length;
     const today = isToday(d);
+    const coreDoneArr = getCore5DayDone(dk);
+
+    const tasks5Html = dayItems.slice(0, 5).map((t, j) => `<div class="task-item">
+      <input type="checkbox" class="task-cb" ${t.done ? 'checked' : ''}
+        onchange="${today ? `toggleTask('${dk}',${j},this.checked)` : 'this.checked=!this.checked; showToast(\'⚠️ Only TODAY editable!\')'}"
+        ${!today ? 'disabled' : ''}>
+      <input class="task-text ${t.done ? 'done-text' : ''}"
+        value="${escapeHtml(t.text || '')}"
+        placeholder="Task ${j+1} (required)..."
+        oninput="${today ? `updateTaskText('${dk}',${j},this.value)` : 'showToast(\'⚠️ Only TODAY editable!\')'}"
+        ${!today ? 'readonly' : ''}>
+    </div>`).join('');
+
+    const targetItem = dayItems[5];
+    const targetHtml = `<div class="today-target-item">
+      <div class="today-target-label">
+        <span>🎯 TODAY TARGET (#6 Compulsory)</span>
+        <span style="font-size:9px;opacity:0.85">${targetItem.text && targetItem.text.trim() ? '✓ Entered' : 'Required'}</span>
+      </div>
+      <div class="task-item" style="margin-bottom:0">
+        <input type="checkbox" class="task-cb" ${targetItem.done ? 'checked' : ''}
+          onchange="${today ? `toggleTask('${dk}',5,this.checked)` : 'this.checked=!this.checked; showToast(\'⚠️ Only TODAY editable!\')'}"
+          ${!today ? 'disabled' : ''}>
+        <input class="task-text ${targetItem.done ? 'done-text' : ''}"
+          value="${escapeHtml(targetItem.text || '')}"
+          placeholder="Enter Today Main Target..."
+          oninput="${today ? `updateTaskText('${dk}',5,this.value)` : 'showToast(\'⚠️ Only TODAY editable!\')'}"
+          ${!today ? 'readonly' : ''}>
+      </div>
+    </div>`;
+
+    const core5DoneCount = coreDoneArr.filter(Boolean).length;
+    const core5Html = `<div class="core5-habits-box">
+      <div class="core5-header">
+        <span>🔒 5 Default Daily Habits (${core5DoneCount}/5)</span>
+        ${today ? `<button type="button" class="core5-edit-link" onclick="openCore5HabitsModal()">⚙️ Settings</button>` : ''}
+      </div>
+      ${fixedHabits.map((hName, hIdx) => `<div class="core5-row ${coreDoneArr[hIdx] ? 'done' : ''}">
+        <input type="checkbox" class="task-cb" ${coreDoneArr[hIdx] ? 'checked' : ''}
+          onchange="${today ? `toggleCore5Habit('${dk}',${hIdx},this.checked)` : 'this.checked=!this.checked; showToast(\'⚠️ Only TODAY editable!\')'}"
+          ${!today ? 'disabled' : ''}>
+        <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${hIdx + 1}. ${escapeHtml(hName)}</span>
+      </div>`).join('')}
+    </div>`;
 
     return `<div class="task-day-card ${today ? 'today-card' : 'past-card'}">
       <div class="task-day-header ${today ? 'today-hdr' : ''}">
         <span>${DAY_NAMES[d.getDay()]} ${fmtShort(d)}</span>
-        <span class="task-done-count">${doneCount}/5 ${!today ? '🔒' : ''}</span>
+        <span class="task-done-count" id="task-typed-count-${dk}">Typed ${typedCount}/6 · ✓${doneCount} ${!today ? '🔒' : ''}</span>
       </div>
-      ${dayTasks.map((t, j) => `<div class="task-item">
-        <input type="checkbox" class="task-cb" ${t.done ? 'checked' : ''}
-          onchange="${today ? `toggleTask('${dk}',${j},this.checked)` : 'this.checked=!this.checked; showToast(\'⚠️ Only TODAY editable!\')'}"
-          ${!today ? 'disabled' : ''}>
-        <input class="task-text ${t.done ? 'done-text' : ''}"
-          value="${(t.text || '').replace(/"/g, '&quot;')}"
-          placeholder="Task ${j+1}..."
-          oninput="${today ? `updateTaskText('${dk}',${j},this.value)` : 'showToast(\'⚠️ Only TODAY editable!\')'}"
-          ${!today ? 'readonly' : ''}>
-      </div>`).join('')}
+      ${tasks5Html}
+      ${targetHtml}
+      ${core5Html}
     </div>`;
   }).join('');
 }
@@ -976,22 +1082,70 @@ function renderNotesGrid(dates) {
 }
 
 function toggleTask(dk, j, checked) {
-  if (!isToday(new Date(dk))) { showToast('⚠️ Only TODAY editable!'); return; }
-  if (!taskData[dk]) taskData[dk] = Array.from({ length: 5 }, () => ({ text: '', done: false }));
+  if (!isToday(dk)) { showToast('⚠️ Only TODAY editable!'); return; }
+  taskData[dk] = getTasksForDay(dk);
   taskData[dk][j].done = checked;
   save('ddt_tasks', taskData);
+  evaluateTargetOffers();
+  syncAndroidWidget();
   renderTasks(getWeekDates(weekOffset));
 }
 
+let lastMorningCompleteState = false;
 function updateTaskText(dk, j, val) {
-  if (!isToday(new Date(dk))) { showToast('️ Only TODAY editable!'); return; }
-  if (!taskData[dk]) taskData[dk] = Array.from({ length: 5 }, () => ({ text: '', done: false }));
+  if (!isToday(dk)) { showToast('⚠️ Only TODAY editable!'); return; }
+  taskData[dk] = getTasksForDay(dk);
   taskData[dk][j].text = val;
   save('ddt_tasks', taskData);
+
+  const dayItems = taskData[dk];
+  const typedCount = dayItems.slice(0, 6).filter(t => t.text && t.text.trim().length > 0).length;
+  const doneCount = dayItems.slice(0, 6).filter(t => t.done).length;
+  const badge = document.getElementById(`task-typed-count-${dk}`);
+  if (badge) {
+    badge.textContent = `Typed ${typedCount}/6 · ✓${doneCount}`;
+  }
+
+  checkMorning6Requirement(true);
+  evaluateTargetOffers();
+  syncAndroidWidget();
+}
+
+function toggleCore5Habit(dk, idx, checked) {
+  if (!isToday(dk)) { showToast('⚠️ Only TODAY editable!'); return; }
+  const cur = getCore5DayDone(dk);
+  cur[idx] = checked;
+  core5Progress[dk] = cur;
+  save('ddt_core5_progress', core5Progress);
+  renderTasks(getWeekDates(weekOffset));
+  evaluateTargetOffers();
+  syncAndroidWidget();
+}
+
+function checkMorning6Requirement(showCelebrationToast = false) {
+  const todayDk = isoDate(new Date());
+  const items = getTasksForDay(todayDk);
+  const all6Typed = items.slice(0, 6).every(t => t.text && t.text.trim().length > 0);
+  const core5AllFilled = Array.isArray(core5Habits) && core5Habits.length === 5 && core5Habits.every(h => h && h.trim().length > 0);
+  const fullComplete = all6Typed && core5AllFilled;
+  const targetText = (items[5] && items[5].text) ? items[5].text.trim() : '';
+
+  if (window.AndroidBridge && typeof window.AndroidBridge.updateMorningTasksEntered === 'function') {
+    window.AndroidBridge.updateMorningTasksEntered(fullComplete, targetText);
+  }
+
+  if (fullComplete && !lastMorningCompleteState && showCelebrationToast) {
+    lastMorningCompleteState = true;
+    showToast('✅ All 5 Tasks + Today Target (6/6) saved! Today 9 AM Alarm OFF!');
+    if (typeof triggerConfetti === 'function') triggerConfetti();
+  } else if (!fullComplete) {
+    lastMorningCompleteState = false;
+  }
+  return fullComplete;
 }
 
 function updateNote(dk, val) {
-  if (!isToday(new Date(dk))) { showToast('️ Only TODAY editable!'); return; }
+  if (!isToday(dk)) { showToast('⚠️ Only TODAY editable!'); return; }
   noteData[dk] = val;
   save('ddt_notes', noteData);
 }
@@ -1682,6 +1836,8 @@ function renderSettings() {
      Task entries: ${Object.keys(taskData).length} days`;
 
   loadAlarmSettings();
+  if (typeof renderSettingsCore5Preview === 'function') renderSettingsCore5Preview();
+  if (typeof loadGeminiAndHalfHourSettings === 'function') loadGeminiAndHalfHourSettings();
 }
 
 function updateHabitField(i, field, val) {
@@ -2620,6 +2776,877 @@ function updateSoundUIState(master, discipline, routine) {
   }
 }
 
+// ── CORE 5 COMPULSORY HABITS MODAL (SETTINGS ONLY) ─────
+function renderSettingsCore5Preview() {
+  const el = document.getElementById('settings-core5-preview');
+  if (!el) return;
+  const arr = Array.isArray(core5Habits) && core5Habits.length === 5 ? core5Habits : DEFAULT_CORE5_HABITS;
+  el.innerHTML = arr.map((h, i) => `
+    <div class="core5-settings-pill">
+      <span style="color:#05f58e;font-weight:700;font-family:var(--font-mono)">#${i + 1}</span>
+      <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(h)}</span>
+    </div>
+  `).join('');
+}
+
+function openCore5HabitsModal() {
+  const arr = Array.isArray(core5Habits) && core5Habits.length === 5 ? core5Habits : DEFAULT_CORE5_HABITS;
+  for (let i = 1; i <= 5; i++) {
+    const inp = document.getElementById(`c5-habit-${i}`);
+    if (inp) inp.value = arr[i - 1] || '';
+  }
+  showModal('core5-habits-modal');
+}
+
+function saveCore5HabitsModal() {
+  const next = [];
+  for (let i = 1; i <= 5; i++) {
+    const inp = document.getElementById(`c5-habit-${i}`);
+    const val = inp ? inp.value.trim() : '';
+    if (!val) {
+      showToast(`⚠️ All 5 habits are compulsory! Please fill Habit #${i}.`);
+      if (inp) inp.focus();
+      return;
+    }
+    next.push(val);
+  }
+  core5Habits = next;
+  save('ddt_core5_habits', core5Habits);
+  closeModal('core5-habits-modal');
+  renderAll();
+  renderSettingsCore5Preview();
+  showToast('🔒 All 5 compulsory daily habits saved!');
+}
+
+// ── TARGET COMPLETION OFFERS ENGINE (5a: DAILY/WEEKLY/MONTHLY/YEARLY BONUS XP) ──
+function getTargetOfferMetrics() {
+  const today = new Date();
+  const todayDk = isoDate(today);
+  const todayItems = getTasksForDay(todayDk);
+  const typed6Today = todayItems.slice(0, 6).every(t => t.text && t.text.trim().length > 0);
+  const done6Today = todayItems.slice(0, 6).filter(t => t.done).length;
+  const todayScore = dayStats(today).pct;
+  const dailyDone = typed6Today && (done6Today >= 5 || todayScore >= 80);
+
+  let weekSuccessDays = 0;
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    const dk = isoDate(d);
+    const items = getTasksForDay(dk);
+    const has6 = items.slice(0, 6).every(t => t.text && t.text.trim().length > 0);
+    if (has6 || dayStats(d).pct >= 70) weekSuccessDays++;
+  }
+
+  let monthSuccessDays = 0;
+  for (let i = 0; i < 30; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    if (dayStats(d).pct >= 65 || getTasksForDay(isoDate(d)).filter(t => t.done).length >= 4) {
+      monthSuccessDays++;
+    }
+  }
+
+  let yearSuccessDays = 0;
+  for (let i = 0; i < 365; i++) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    if (dayStats(d).pct >= 50 || getTasksForDay(isoDate(d)).filter(t => t.done).length >= 3) {
+      yearSuccessDays++;
+    }
+  }
+
+  const weekKey = `${today.getFullYear()}-W${Math.ceil(((today - new Date(today.getFullYear(), 0, 1)) / 86400000 + 1) / 7)}`;
+  const monthKey = todayDk.slice(0, 7);
+  const yearKey = String(today.getFullYear());
+
+  return [
+    { id: `daily_${todayDk}`, title: 'Daily Offer', reward: 25, cur: dailyDone ? 1 : (done6Today / 6), req: 1, done: dailyDone, label: dailyDone ? 'Unlocked!' : `${done6Today}/6 Done` },
+    { id: `weekly_${weekKey}`, title: 'Weekly Offer', reward: 150, cur: Math.min(weekSuccessDays, 5), req: 5, done: weekSuccessDays >= 5, label: `${Math.min(weekSuccessDays, 5)}/5 Days` },
+    { id: `monthly_${monthKey}`, title: 'Monthly Offer', reward: 600, cur: Math.min(monthSuccessDays, 20), req: 20, done: monthSuccessDays >= 20, label: `${Math.min(monthSuccessDays, 20)}/20 Days` },
+    { id: `yearly_${yearKey}`, title: 'Yearly Legend', reward: 3000, cur: Math.min(yearSuccessDays, 250), req: 250, done: yearSuccessDays >= 250, label: `${yearSuccessDays}/250 Days` }
+  ];
+}
+
+function evaluateTargetOffers() {
+  const offers = getTargetOfferMetrics();
+  let addedXp = 0;
+  let newTitle = '';
+  offers.forEach(o => {
+    if (o.done && !claimedOffers[o.id]) {
+      claimedOffers[o.id] = true;
+      bonusXp = (Number(bonusXp) || 0) + o.reward;
+      addedXp += o.reward;
+      newTitle = o.title;
+    }
+  });
+  if (addedXp > 0) {
+    save('ddt_claimed_offers', claimedOffers);
+    save('ddt_bonus_xp', bonusXp);
+    renderXPWidget();
+    checkLevelUp();
+    if (typeof triggerConfetti === 'function') triggerConfetti();
+    showToast(`🎁 ${newTitle} Completed! +${addedXp} Bonus XP awarded!`);
+  }
+  renderTargetOffers();
+}
+
+function renderTargetOffers() {
+  const container = document.getElementById('target-offers-strip');
+  if (!container) return;
+  const offers = getTargetOfferMetrics();
+  container.innerHTML = offers.map(o => {
+    const claimed = Boolean(claimedOffers[o.id]);
+    const pct = Math.min(100, Math.round((o.cur / o.req) * 100));
+    return `
+      <div class="offer-pill-card ${claimed ? 'claimed' : ''}">
+        <div class="offer-pill-top">
+          <span>${claimed ? '✅' : '🎁'} ${o.title}</span>
+          <span class="offer-xp-tag">${claimed ? 'CLAIMED' : `+${o.reward} XP`}</span>
+        </div>
+        <div class="offer-progress-bg"><div class="offer-progress-fill" style="width:${pct}%"></div></div>
+        <div class="offer-sub">${o.label} · Target Offer</div>
+      </div>
+    `;
+  }).join('');
+}
+
+// ── HOME SCREEN WIDGET SYNC (#1) ──────────────────────
+function syncAndroidWidget() {
+  if (!window.AndroidBridge || typeof window.AndroidBridge.updateWidgetSnapshot !== 'function') return;
+  const todayDk = isoDate(new Date());
+  const items = getTasksForDay(todayDk);
+  const targetText = (items[5] && items[5].text) ? items[5].text.trim() : '';
+  const entered6 = items.slice(0, 6).filter(t => t.text && t.text.trim().length > 0).length;
+  const pendingHabits = habits.filter(h => getStatus(h.id, new Date()) === 'none').length;
+  const { streak } = calcStreak();
+  const xp = calculateXP();
+  window.AndroidBridge.updateWidgetSnapshot(targetText, streak, entered6, pendingHabits, xp);
+}
+
+// ── GEMINI AI API CLIENT (gemini-4-hydrogen / gemini-3.5-flash-lite + Offline Fallback) ──
+function getGeminiApiKey() {
+  return (localStorage.getItem('ddt_gemini_api_key') || '').trim();
+}
+
+function saveGeminiApiKey() {
+  const inp = document.getElementById('gemini-api-key-input');
+  const key = inp ? inp.value.trim() : '';
+  localStorage.setItem('ddt_gemini_api_key', key);
+  const st = document.getElementById('gemini-key-status');
+  if (st) {
+    st.textContent = key ? '✅ Gemini API Key saved cleanly! (Ready for Gemini 4 Hydrogen)' : 'ℹ️ API Key cleared (using offline fallback engine).';
+    st.style.color = key ? '#10b981' : 'var(--text3)';
+  }
+  scheduleAutoVaultSave();
+  showToast(key ? '🤖 Gemini API Key saved!' : 'Gemini API Key removed');
+}
+
+function buildDisciplineContextSummary() {
+  const todayDk = isoDate(new Date());
+  const items = getTasksForDay(todayDk);
+  const tasksList = items.slice(0, 5).map((t, i) => `Task${i + 1}: ${t.text || '(empty)'} [${t.done ? 'DONE' : 'TODO'}]`).join('; ');
+  const target = (items[5] && items[5].text) ? items[5].text : '(Not set yet)';
+  const { streak } = calcStreak();
+  const score = dayStats(new Date()).pct;
+  const fixed5 = (core5Habits || DEFAULT_CORE5_HABITS).join(' | ');
+  const nowStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+  return `Time: ${nowStr} IST | Streak: ${streak}d | Today Habit Score: ${score}% | Tasks: ${tasksList} | TodayTarget: ${target} | Fixed5Habits: ${fixed5}`;
+}
+
+async function callGeminiAI(promptText, systemInstruction = '', offlineFallback = '') {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey || !navigator.onLine) {
+    return { text: offlineFallback, live: false };
+  }
+
+  const sys = systemInstruction || 'You are an elite, practical, anti-addiction & daily discipline coach. Reply clearly in concise Kannada or English mixing easy action steps.';
+  const modelsToTry = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+
+  for (const model of modelsToTry) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 14000);
+      const res = await fetch('https://generativelanguage.googleapis.com/v1/interactions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+          'Api-Revision': '2026-05-20'
+        },
+        body: JSON.stringify({
+          model,
+          system_instruction: sys,
+          input: promptText,
+          store: false
+        }),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data.output_text) return { text: data.output_text.trim(), live: true };
+      if (Array.isArray(data.outputs)) {
+        const txt = data.outputs.map(o => o.text || '').join('\n').trim();
+        if (txt) return { text: txt, live: true };
+      }
+      if (Array.isArray(data.steps)) {
+        for (let i = data.steps.length - 1; i >= 0; i--) {
+          const st = data.steps[i];
+          if (st.type === 'model_output' && Array.isArray(st.content)) {
+            const txt = st.content.filter(c => c.text).map(c => c.text).join('\n').trim();
+            if (txt) return { text: txt, live: true };
+          }
+        }
+      }
+    } catch (err) {
+      console.warn(`Gemini (${model}) warning:`, err.message || err);
+    }
+  }
+  return { text: offlineFallback, live: false };
+}
+
+async function testGeminiConnection() {
+  const st = document.getElementById('gemini-key-status');
+  if (!getGeminiApiKey()) {
+    showToast('⚠️ Please paste and Save your Gemini API Key first!');
+    return;
+  }
+  if (st) { st.textContent = '⏳ Connecting to Gemini 4 Hydrogen...'; st.style.color = '#ffbe3d'; }
+  const res = await callGeminiAI('Reply with "OK - Gemini Ready!" in 5 words.', 'Be brief.', 'Offline mode.');
+  if (res.live) {
+    if (st) { st.textContent = '🟢 Live Gemini Connected: ' + res.text; st.style.color = '#10b981'; }
+    showToast('🤖 Gemini API connected!');
+  } else {
+    if (st) { st.textContent = '🔴 Connection failed or offline. Check key / internet.'; st.style.color = '#ef4444'; }
+    showToast('⚠️ Could not reach Gemini API. Verify key or internet.');
+  }
+}
+
+// ── FEATURE #2: URGE SOS RESCUE MODE + 60s TIMER ─────
+let sosTimerId = null;
+let sosSecondsLeft = 60;
+
+function openSosModal() {
+  showModal('sos-modal');
+  startSosTimer();
+  fetchGeminiSosRescue();
+}
+
+function closeSosModal() {
+  if (sosTimerId) clearInterval(sosTimerId);
+  closeModal('sos-modal');
+}
+
+function startSosTimer() {
+  if (sosTimerId) clearInterval(sosTimerId);
+  sosSecondsLeft = 60;
+  const ring = document.getElementById('sos-timer-ring');
+  const lbl = document.getElementById('sos-phase-label');
+  if (ring) ring.textContent = '60s';
+
+  sosTimerId = setInterval(() => {
+    sosSecondsLeft--;
+    if (ring) ring.textContent = `${sosSecondsLeft}s`;
+    if (lbl) {
+      lbl.textContent = sosSecondsLeft > 40 ? 'Deep Inhale (4s) & Exhale (6s)... Hold firm!'
+        : sosSecondsLeft > 15 ? 'Stay off distraction — let the urge wave pass!'
+        : 'Final stretch — protect your Streak 🔥!';
+    }
+    if (sosSecondsLeft <= 0) {
+      clearInterval(sosTimerId);
+      if (ring) ring.textContent = '🛡️ WON';
+      bonusXp = (Number(bonusXp) || 0) + 15;
+      save('ddt_bonus_xp', bonusXp);
+      renderXPWidget();
+      if (typeof triggerConfetti === 'function') triggerConfetti();
+      showToast('🛡️ You beat the urge! +15 Resilience XP!');
+    }
+  }, 1000);
+}
+
+async function fetchGeminiSosRescue() {
+  const box = document.getElementById('sos-ai-guidance');
+  if (!box) return;
+  box.innerHTML = '⏳ Calling Gemini Anti-Addiction Shield...';
+  const ctx = buildDisciplineContextSummary();
+  const fallback = `🔥 <b>Stop! 60 Seconds Rule:</b><br>1. ಫೋನ್ ಪಕ್ಕಕ್ಕೆ ಇಟ್ಟು ಎದ್ದು ನಿಂತು 1 ಗ್ಲಾಸ್ ನೀರು ಕುಡಿಯಿರಿ.<br>2. ಇಂದಿನ ನಿಮ್ಮ Target ಮತ್ತು Streak ಅನ್ನು ನೆನಪಿಸಿಕೊಳ್ಳಿ — 2 ನಿಮಿಷದ ಸುಖಕ್ಕಾಗಿ ಇಡೀ ದಿನ ಹಾಳುಮಾಡಿಕೊಳ್ಳಬೇಡಿ!<br>3. ಈಗಲೇ 20 Push-ups ಅಥವಾ ಆಳವಾದ ಉಸಿರಾಟ ಮಾಡಿ.`;
+  const res = await callGeminiAI(
+    `User pressed Addiction/Urge SOS right now! Context: ${ctx}. Give a punchy 4-line Kannada+English rescue intervention to stop distraction/addiction immediately and pivot back to Today Target.`,
+    'You are an intense, supportive anti-addiction crisis mentor.',
+    fallback
+  );
+  box.innerHTML = (res.live ? '🤖 <b>Gemini Shield:</b><br>' : '📴 <b>Offline Shield:</b><br>') + escapeHtml(res.text).replace(/\n/g, '<br>');
+}
+
+// ── FEATURE #4 & #7: MORNING PLAN, NIGHT AUDIT & RELAPSE PREDICTOR ──
+async function generateGeminiMorningPlan() {
+  const box = document.getElementById('morning-ai-plan-box');
+  if (!box) return;
+  box.style.display = 'block';
+  box.innerHTML = '🧠 Generating Morning Action Briefing...';
+  const ctx = buildDisciplineContextSummary();
+  const todayItems = getTasksForDay(isoDate(new Date()));
+  const target = (todayItems[5] && todayItems[5].text) ? todayItems[5].text : 'Main Priority Goal';
+  const fallback = `🎯 <b>Smart Execution Plan:</b><br>• ಮೊದಲು <b>${escapeHtml(target)}</b> ಗಾಗಿ ಕನಿಷ್ಠ 45 ನಿಮಿಷ Distraction-Free ಫೋಕಸ್ ಮಾಡಿ.<br>• ಕಷ್ಟವಾದ Task #1 ಅನ್ನು ಬೆಳಿಗ್ಗೆ 11 AM ಒಳಗೆ ಮುಗಿಸಿ.<br>• ಪ್ರತಿ 30 ನಿಮಿಷದ ಚೈಮ್‌ಗೆ 1 ಗ್ಲಾಸ್ ನೀರು & ಪೋಸ್ಚರ್ ಚೆಕ್ ಮಾಡಿ.`;
+  const res = await callGeminiAI(
+    `Generate a sharp 3-step morning battle plan to finish today's 5 Tasks + Today Target (${ctx}). Keep under 80 words.`,
+    'Concise tactical morning productivity coach in Kannada + English.',
+    fallback
+  );
+  box.innerHTML = (res.live ? '<b>🧠 Gemini Morning Plan:</b><br>' : '<b>📋 Tactical Plan:</b><br>') + escapeHtml(res.text).replace(/\n/g, '<br>');
+}
+
+async function runGeminiNightAudit() {
+  const out = document.getElementById('gemini-stats-output');
+  if (!out) return;
+  out.style.display = 'block';
+  out.innerHTML = '🌙 Auditing today\'s habits & tasks...';
+  const ctx = buildDisciplineContextSummary();
+  const s = dayStats(new Date());
+  const grade = s.pct >= 85 ? 'A+' : s.pct >= 70 ? 'A' : s.pct >= 50 ? 'B' : 'C';
+  const fallback = `🌙 <b>Night Audit Grade: ${grade} (${s.pct}%)</b><br>ಇಂದು ನೀವು ${s.g} ಹ್ಯಾಬಿಟ್‌ಗಳನ್ನು ಪೂರ್ತಿ ಮಾಡಿದ್ದೀರಿ. ನಾಳೆ ಬೆಳಿಗ್ಗೆ 9 AM ಒಳಗೆ ಎಲ್ಲಾ 5+1 ಟಾಸ್ಕ್ ಎಂಟರ್ ಮಾಡಿ ವೇಗವಾಗಿ ಆರಂಭಿಸಿ!`;
+  const res = await callGeminiAI(
+    `Perform an honest Night Discipline Audit with Grade (A+/A/B/C), Praise for wins, and 1 specific fix for tomorrow. Data: ${ctx}`,
+    'Direct, caring accountability coach in Kannada + English.',
+    fallback
+  );
+  out.innerHTML = escapeHtml(res.text).replace(/\n/g, '<br>');
+}
+
+async function runGeminiRelapsePredictor() {
+  const out = document.getElementById('gemini-stats-output');
+  if (!out) return;
+  out.style.display = 'block';
+  out.innerHTML = '🔮 Scanning 30-day patterns for relapse risk...';
+  const weakest = habits.map(h => {
+    let misses = 0;
+    for (let i = 0; i < 14; i++) {
+      const d = new Date(); d.setDate(d.getDate() - i);
+      const st = getStatus(h.id, d);
+      if (st === 'red' || st === 'none') misses++;
+    }
+    return `${h.name} (missed ${misses}/14 days)`;
+  }).join(', ');
+  const fallback = `🔮 <b>Relapse Risk Alert:</b> ನಿಮ್ಮ ಡೇಟಾ ಪ್ರಕಾರ: ${escapeHtml(weakest)}.<br>ರಾತ್ರಿ 9:30 PM ನಂತರ ಫೋನ್ ಬಳಕೆ ತಗ್ಗಿಸಿ — ಅದು ಸ್ಟ್ರೀಕ್ ಮುರಿಯುವ ಮುಖ್ಯ ಸಮಯ!`;
+  const res = await callGeminiAI(
+    `Identify the top 2 relapse triggers and write a protective rule for this user based on their 14-day habit misses: ${weakest}. Keep crisp.`,
+    'Behavioral relapse prevention specialist in Kannada + English.',
+    fallback
+  );
+  out.innerHTML = escapeHtml(res.text).replace(/\n/g, '<br>');
+}
+
+// ── FEATURE #8: ROLLOVER UNFINISHED TASKS ────────────
+function rolloverYesterdayTasks() {
+  const today = new Date();
+  const todayDk = isoDate(today);
+  const yest = new Date(today);
+  yest.setDate(today.getDate() - 1);
+  const yestDk = isoDate(yest);
+
+  const yItems = getTasksForDay(yestDk).slice(0, 5).filter(t => t.text && t.text.trim() && !t.done);
+  if (!yItems.length) {
+    showToast('✅ No unfinished tasks from yesterday!');
+    return;
+  }
+
+  const tItems = getTasksForDay(todayDk);
+  let moved = 0;
+  yItems.forEach(yT => {
+    const emptyIdx = tItems.slice(0, 5).findIndex(x => !x.text || !x.text.trim());
+    if (emptyIdx !== -1) {
+      tItems[emptyIdx].text = yT.text;
+      moved++;
+    }
+  });
+  taskData[todayDk] = tItems;
+  save('ddt_tasks', taskData);
+  renderAll();
+  showToast(moved > 0 ? `🔄 Rolled over ${moved} unfinished task(s) from yesterday!` : 'ℹ️ Today slots are already full.');
+}
+
+// ── POINT 5b: AI DYNAMIC TIME TABLE & SITUATION PLANNER ─
+function buildOfflineDynamicSchedule(mode, situationText) {
+  const todayDk = isoDate(new Date());
+  const items = getTasksForDay(todayDk);
+  const tList = items.slice(0, 5).map(t => t.text.trim()).filter(Boolean);
+  const target = (items[5] && items[5].text) ? items[5].text.trim() : 'Core Target Mastery';
+  const sitLow = (situationText || '').toLowerCase();
+
+  if (sitLow.includes('sick') || sitLow.includes('fever') || sitLow.includes('rest') || sitLow.includes('ಜ್ವರ') || sitLow.includes('ಹುಷಾರಿಲ್ಲ')) {
+    return [
+      { id: 'slot_s1', startTime: '08:00', endTime: '09:00', title: 'Warm Water, Light Breakfast & Medicine', habitId: '', habitTag: 'Recovery', leadMinutes: 0, reminder: true },
+      { id: 'slot_s2', startTime: '09:00', endTime: '11:00', title: 'Complete Rest & Hydration', habitId: '', habitTag: '', leadMinutes: 0, reminder: true },
+      { id: 'slot_s3', startTime: '11:00', endTime: '12:30', title: tList[0] ? `Light Focus: ${tList[0]}` : 'Light Reading / Easy Task', habitId: '', habitTag: 'Low Strain', leadMinutes: 5, reminder: true },
+      { id: 'slot_s4', startTime: '14:00', endTime: '16:30', title: 'Afternoon Nap & Recovery', habitId: '', habitTag: '', leadMinutes: 0, reminder: true },
+      { id: 'slot_s5', startTime: '17:30', endTime: '19:00', title: `Short Review: ${target}`, habitId: '', habitTag: '', leadMinutes: 5, reminder: true },
+      { id: 'slot_s6', startTime: '21:00', endTime: '22:00', title: 'Night Habit Check & Early 10 PM Sleep', habitId: '1', habitTag: 'Habit #1', leadMinutes: 5, reminder: true }
+    ];
+  }
+
+  if (mode === 'before_tasks' || tList.length === 0) {
+    return [
+      { id: 'slot_b1', startTime: '07:00', endTime: '08:00', title: 'Exercise, Stretch & Morning Water', habitId: '3', habitTag: 'Habit #3', leadMinutes: 0, reminder: true },
+      { id: 'slot_b2', startTime: '08:00', endTime: '09:00', title: 'Fresh Up, Breakfast & Reading', habitId: '', habitTag: '', leadMinutes: 0, reminder: true },
+      { id: 'slot_b3', startTime: '09:00', endTime: '09:30', title: 'Enter 5 Tasks + Today Target (Morning Goal)', habitId: '5', habitTag: 'Habit #5', leadMinutes: 0, reminder: true },
+      { id: 'slot_b4', startTime: '09:30', endTime: '13:00', title: 'Deep Work / College / Priority Focus', habitId: '7', habitTag: 'Habit #7', leadMinutes: 5, reminder: true },
+      { id: 'slot_b5', startTime: '14:00', endTime: '17:30', title: 'Execution Block & Practice', habitId: '', habitTag: '', leadMinutes: 5, reminder: true },
+      { id: 'slot_b6', startTime: '18:00', endTime: '20:30', title: 'AI Learning & Skill Growth', habitId: '7', habitTag: 'Habit #7', leadMinutes: 5, reminder: true },
+      { id: 'slot_b7', startTime: '20:30', endTime: '22:00', title: 'Night Check-In, Review & 10 PM Sleep Prep', habitId: '1', habitTag: 'Habit #1', leadMinutes: 5, reminder: true }
+    ];
+  }
+
+  return [
+    { id: 'slot_t1', startTime: '08:30', endTime: '09:00', title: 'Morning Reading & Mindset', habitId: '', habitTag: '', leadMinutes: 0, reminder: true },
+    { id: 'slot_t2', startTime: '09:00', endTime: '10:30', title: `🎯 Target Deep Block: ${target}`, habitId: '', habitTag: 'Target', leadMinutes: 0, reminder: true },
+    { id: 'slot_t3', startTime: '10:30', endTime: '12:30', title: tList[0] || 'Task #1 Execution', habitId: '', habitTag: 'Task #1', leadMinutes: 5, reminder: true },
+    { id: 'slot_t4', startTime: '14:00', endTime: '16:00', title: tList[1] || 'Task #2 Execution', habitId: '', habitTag: 'Task #2', leadMinutes: 5, reminder: true },
+    { id: 'slot_t5', startTime: '16:30', endTime: '18:30', title: (tList[2] ? `${tList[2]} + ` : '') + (tList[3] || 'Tasks #3-4'), habitId: '', habitTag: 'Task #3-4', leadMinutes: 5, reminder: true },
+    { id: 'slot_t6', startTime: '19:00', endTime: '20:30', title: tList[4] || 'Task #5 + Spend 5 Hrs with AI', habitId: '7', habitTag: 'Habit #7', leadMinutes: 5, reminder: true },
+    { id: 'slot_t7', startTime: '20:30', endTime: '22:00', title: 'Habit Tick (9 PM) + Wind-Down to 10 PM Sleep', habitId: '1', habitTag: 'Habit #1', leadMinutes: 5, reminder: true }
+  ];
+}
+
+async function aiRebuildTimeTable(mode = 'situation') {
+  const sitInput = document.getElementById('ai-situation-input');
+  const situationText = sitInput ? sitInput.value.trim() : '';
+  showToast('✨ Building smart AI Time Table...');
+
+  const ctx = buildDisciplineContextSummary();
+  const prompt = `Build an editable 07:00 to 22:00 daily timetable JSON array (6 to 10 slots, covering morning to 22:00 cleanly with 30-min or hourly aligned boundaries like "08:30", "09:00", "09:30").
+Mode: ${mode}. User Special Situation: "${situationText || 'Normal full discipline day'}".
+User Context: ${ctx}.
+Reply ONLY with valid raw JSON array of objects:
+[{"startTime":"HH:mm","endTime":"HH:mm","title":"concise activity name","habitTag":"optional short tag"}]`;
+
+  const fallbackSlots = buildOfflineDynamicSchedule(mode, situationText);
+  const res = await callGeminiAI(prompt, 'Return ONLY a strict JSON array matching the requested schema. No extra prose.', '');
+
+  let parsed = null;
+  if (res.live && res.text) {
+    try {
+      const cleaned = res.text.replace(/```json|```/gi, '').trim();
+      const sIdx = cleaned.indexOf('[');
+      const eIdx = cleaned.lastIndexOf(']');
+      if (sIdx !== -1 && eIdx > sIdx) {
+        const arr = JSON.parse(cleaned.slice(sIdx, eIdx + 1));
+        if (Array.isArray(arr) && arr.length >= 3) {
+          parsed = arr.map((it, idx) => ({
+            id: `slot_ai_${Date.now()}_${idx}`,
+            startTime: /^\d{2}:\d{2}$/.test(it.startTime) ? it.startTime : '09:00',
+            endTime: /^\d{2}:\d{2}$/.test(it.endTime) ? it.endTime : '10:00',
+            title: String(it.title || 'Focus Slot').slice(0, 80),
+            habitId: '',
+            habitTag: String(it.habitTag || '').slice(0, 24),
+            leadMinutes: 5,
+            reminder: true
+          }));
+        }
+      }
+    } catch (e) {
+      console.warn('AI Timetable JSON parse fallback:', e);
+    }
+  }
+
+  timeTableSlots = parsed || fallbackSlots;
+  saveTimeTable();
+  saveAndSyncTimeTable(false);
+  if (activeTab !== 'timetable') {
+    switchTab('timetable');
+  } else {
+    renderTimeTable();
+  }
+  showToast(parsed ? '🤖 Gemini updated your Time Table! You can edit any slot.' : '📅 Smart Time Table updated! Edit any slot anytime.');
+}
+
+// ── POINT 4 & 5b: HALF-HOUR CHIME (7 AM - 10 PM) & TIMETABLE TONE SETTINGS ──
+function loadGeminiAndHalfHourSettings() {
+  const keyInp = document.getElementById('gemini-api-key-input');
+  if (keyInp) keyInp.value = getGeminiApiKey();
+
+  const chimeEnabled = localStorage.getItem('ddt_chime_enabled') !== 'false';
+  const hourCount = localStorage.getItem('ddt_chime_hourcount') !== 'false';
+  const chimeSound = localStorage.getItem('ddt_chime_sound') || 'watch_classic';
+  const ttMsgEnabled = localStorage.getItem('ddt_tt_msg_30m') !== 'false';
+  const ttMsgSound = localStorage.getItem('ddt_tt_msg_sound') || 'tt_crystal';
+
+  const tChime = document.getElementById('watch-chime-toggle');
+  const tCount = document.getElementById('watch-hourcount-toggle');
+  const sChime = document.getElementById('watch-chime-select');
+  const tTt = document.getElementById('tt-msg-30m-toggle');
+  const sTt = document.getElementById('tt-msg-sound-select');
+
+  if (tChime) tChime.checked = chimeEnabled;
+  if (tCount) tCount.checked = hourCount;
+  if (sChime) sChime.value = chimeSound;
+  if (tTt) tTt.checked = ttMsgEnabled;
+  if (sTt) sTt.value = ttMsgSound;
+
+  syncHalfHourToNative(chimeEnabled, chimeSound, hourCount, ttMsgEnabled, ttMsgSound);
+}
+
+function saveHalfHourSettings(showFeedback = true) {
+  const chimeEnabled = document.getElementById('watch-chime-toggle')?.checked ?? true;
+  const hourCount = document.getElementById('watch-hourcount-toggle')?.checked ?? true;
+  const chimeSound = document.getElementById('watch-chime-select')?.value || 'watch_classic';
+  const ttMsgEnabled = document.getElementById('tt-msg-30m-toggle')?.checked ?? true;
+  const ttMsgSound = document.getElementById('tt-msg-sound-select')?.value || 'tt_crystal';
+
+  localStorage.setItem('ddt_chime_enabled', chimeEnabled);
+  localStorage.setItem('ddt_chime_hourcount', hourCount);
+  localStorage.setItem('ddt_chime_sound', chimeSound);
+  localStorage.setItem('ddt_tt_msg_30m', ttMsgEnabled);
+  localStorage.setItem('ddt_tt_msg_sound', ttMsgSound);
+
+  syncHalfHourToNative(chimeEnabled, chimeSound, hourCount, ttMsgEnabled, ttMsgSound);
+  if (showFeedback) {
+    showToast('⌚ Watch Chime (7 AM–10 PM) & Message Tone saved!');
+  }
+}
+
+function syncHalfHourToNative(chimeEnabled, chimeSound, hourCount, ttMsgEnabled, ttMsgSound) {
+  if (window.AndroidBridge && typeof window.AndroidBridge.configureHalfHourSystem === 'function') {
+    window.AndroidBridge.configureHalfHourSystem(chimeEnabled, chimeSound, hourCount, ttMsgEnabled, ttMsgSound);
+  }
+}
+
+function previewChimePreset() {
+  const preset = document.getElementById('watch-chime-select')?.value || 'watch_classic';
+  const hourCount = document.getElementById('watch-hourcount-toggle')?.checked ?? true;
+  if (window.AndroidBridge && typeof window.AndroidBridge.previewChimeSound === 'function') {
+    window.AndroidBridge.previewChimeSound(preset, hourCount);
+  } else {
+    previewTone('zen_bell');
+  }
+}
+
+function previewTimetableMsgPreset() {
+  const preset = document.getElementById('tt-msg-sound-select')?.value || 'tt_crystal';
+  if (window.AndroidBridge && typeof window.AndroidBridge.previewTimetableTone === 'function') {
+    window.AndroidBridge.previewTimetableTone(preset);
+  } else {
+    previewTone('zen_bell');
+  }
+}
+
+function importCustomAudio(kind) {
+  if (window.AndroidBridge && typeof window.AndroidBridge.pickCustomAudio === 'function') {
+    window.AndroidBridge.pickCustomAudio(kind);
+  } else {
+    showToast('📱 Custom audio import works on Android phone!');
+  }
+}
+
+function onCustomAudioImported(kind, displayName) {
+  if (kind === 'timetable') {
+    const sel = document.getElementById('tt-msg-sound-select');
+    const opt = document.getElementById('tt-custom-opt');
+    if (opt) opt.textContent = `🎵 Custom: ${displayName}`;
+    if (sel) sel.value = 'custom';
+  } else {
+    const sel = document.getElementById('watch-chime-select');
+    const opt = document.getElementById('chime-custom-opt');
+    if (opt) opt.textContent = `🎵 Custom: ${displayName}`;
+    if (sel) sel.value = 'custom';
+  }
+  saveHalfHourSettings(true);
+}
+
+function testWatchChimeNow() {
+  if (window.AndroidBridge && typeof window.AndroidBridge.testWatchChimeNow === 'function') {
+    window.AndroidBridge.testWatchChimeNow();
+    showToast('⌚ Playing Watch Chime!');
+  } else {
+    previewTone('zen_bell');
+  }
+}
+
+function testTimetable4SlotNow() {
+  if (window.AndroidBridge && typeof window.AndroidBridge.testTimetableWindowNow === 'function') {
+    window.AndroidBridge.testTimetableWindowNow();
+    showToast('📩 Sent 4-Slot Routine Notification + Custom Tone!');
+  } else {
+    showToast('📅 4-Slot Routine Window Notification works natively on Android!');
+  }
+}
+
+function checkAndroidPopupPermission() {
+  if (window.AndroidBridge && typeof window.AndroidBridge.openFullScreenPermissionSettings === 'function') {
+    window.AndroidBridge.openFullScreenPermissionSettings();
+  }
+}
+
+// ── FEATURE #9: 10 PM SLEEP WIND-DOWN ─────────────────
+function openWindDownModal() {
+  const tip = document.getElementById('wd-tomorrow-tip');
+  if (tip) {
+    const items = getTasksForDay(isoDate(new Date()));
+    const tText = (items[5] && items[5].text) ? items[5].text : 'tomorrow morning 5+1 entry';
+    tip.textContent = `✨ Today's focus ("${tText}") is logged. Sleep on time (10 PM–5 AM) to recover 100% mental willpower!`;
+  }
+  showModal('winddown-modal');
+}
+
+function completeWindDown() {
+  const dk = `wd_${isoDate(new Date())}`;
+  if (!claimedOffers[dk]) {
+    claimedOffers[dk] = true;
+    bonusXp = (Number(bonusXp) || 0) + 10;
+    save('ddt_claimed_offers', claimedOffers);
+    save('ddt_bonus_xp', bonusXp);
+    renderXPWidget();
+    showToast('😴 Sleep Wind-Down completed! +10 XP. Good night!');
+  } else {
+    showToast('😴 Sleep Wind-Down already completed tonight!');
+  }
+  closeModal('winddown-modal');
+}
+
+// ── FEATURE #10: 3-YEAR ZERO-LOSS LOCAL AUTO-BACKUP VAULT ─
+let autoVaultTimer = null;
+function buildFullVaultPayload() {
+  return JSON.stringify({
+    version: '2.0.0',
+    exportedAt: new Date().toISOString(),
+    data: getFullTrackerPayload(),
+    geminiApiKey: getGeminiApiKey(),
+    settings: {
+      morningTime: localStorage.getItem('ddt_morning_time') || '09:00',
+      nightTime: localStorage.getItem('ddt_night_time') || '21:00',
+      chimeSound: localStorage.getItem('ddt_chime_sound') || 'watch_classic',
+      ttMsgSound: localStorage.getItem('ddt_tt_msg_sound') || 'tt_crystal'
+    }
+  });
+}
+
+function scheduleAutoVaultSave() {
+  clearTimeout(autoVaultTimer);
+  autoVaultTimer = setTimeout(() => {
+    if (window.AndroidBridge && typeof window.AndroidBridge.saveAutoBackup === 'function') {
+      window.AndroidBridge.saveAutoBackup(buildFullVaultPayload());
+    }
+  }, 1200);
+}
+
+function exportFullBackupVault() {
+  const jsonStr = buildFullVaultPayload();
+  if (window.AndroidBridge && typeof window.AndroidBridge.exportBackupToDownloads === 'function') {
+    window.AndroidBridge.exportBackupToDownloads(jsonStr);
+  } else {
+    const a = document.createElement('a');
+    a.href = 'data:application/json;charset=utf-8,' + encodeURIComponent(jsonStr);
+    a.download = `DailyDiscipline_Vault_${isoDate(new Date())}.json`;
+    a.click();
+    showToast('💾 3-Year Backup JSON downloaded!');
+  }
+}
+
+function triggerImportBackupVault() {
+  if (window.AndroidBridge && typeof window.AndroidBridge.importBackupFromDevice === 'function') {
+    window.AndroidBridge.importBackupFromDevice();
+  } else {
+    document.getElementById('web-restore-vault-input')?.click();
+  }
+}
+
+function onWebRestoreVaultFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = ev => applyVaultJsonString(ev.target.result);
+  r.readAsText(file);
+  e.target.value = '';
+}
+
+function onBackupJsonImported(base64Str) {
+  try {
+    const decoded = decodeURIComponent(escape(atob(base64Str)));
+    applyVaultJsonString(decoded);
+  } catch (e) {
+    try { applyVaultJsonString(atob(base64Str)); } catch {}
+  }
+}
+
+function applyVaultJsonString(jsonStr) {
+  try {
+    const obj = JSON.parse(jsonStr);
+    const d = obj.data || obj;
+    if (d.habits) habits = d.habits;
+    if (d.cellData) cellData = d.cellData;
+    if (d.cellNotes) cellNotes = d.cellNotes;
+    if (d.taskData) taskData = d.taskData;
+    if (d.core5Habits && d.core5Habits.length === 5) core5Habits = d.core5Habits;
+    if (d.core5Progress) core5Progress = d.core5Progress;
+    if (d.claimedOffers) claimedOffers = d.claimedOffers;
+    if (typeof d.bonusXp === 'number') bonusXp = d.bonusXp;
+    if (d.noteData) noteData = d.noteData;
+    if (d.unlockedBadges) unlockedBadges = d.unlockedBadges;
+    if (d.timeTableSlots) timeTableSlots = d.timeTableSlots;
+    if (obj.geminiApiKey) localStorage.setItem('ddt_gemini_api_key', obj.geminiApiKey);
+
+    localStorage.setItem('ddt_habits', JSON.stringify(habits));
+    localStorage.setItem('ddt_data', JSON.stringify(cellData));
+    localStorage.setItem('ddt_notes_cells', JSON.stringify(cellNotes));
+    localStorage.setItem('ddt_tasks', JSON.stringify(taskData));
+    localStorage.setItem('ddt_core5_habits', JSON.stringify(core5Habits));
+    localStorage.setItem('ddt_core5_progress', JSON.stringify(core5Progress));
+    localStorage.setItem('ddt_claimed_offers', JSON.stringify(claimedOffers));
+    localStorage.setItem('ddt_bonus_xp', JSON.stringify(bonusXp));
+    localStorage.setItem('ddt_notes', JSON.stringify(noteData));
+    localStorage.setItem('ddt_badges', JSON.stringify(unlockedBadges));
+    localStorage.setItem('ddt_timetable_slots', JSON.stringify(timeTableSlots));
+
+    renderAll();
+    checkProgression();
+    showToast('✅ 3-Year Backup Vault restored completely!');
+  } catch (err) {
+    showToast('⚠️ Failed to parse backup file.');
+  }
+}
+
+// ── POINT 5c: PERSISTENT DRAGGABLE AI CHATBOT + 1/6th COMPACT DRAWER ──
+function initDraggableAiFab() {
+  const fab = document.getElementById('ai-fab-btn');
+  if (!fab) return;
+
+  const savedPos = load('ddt_ai_fab_pos', null);
+  if (savedPos && typeof savedPos.left === 'number' && typeof savedPos.top === 'number') {
+    const safeL = Math.max(8, Math.min(window.innerWidth - 58, savedPos.left));
+    const safeT = Math.max(60, Math.min(window.innerHeight - 130, savedPos.top));
+    fab.style.left = safeL + 'px';
+    fab.style.top = safeT + 'px';
+    fab.style.right = 'auto';
+    fab.style.bottom = 'auto';
+  }
+
+  let isDragging = false;
+  let movedDist = 0;
+  let startX = 0, startY = 0, origL = 0, origT = 0;
+
+  const startDrag = (clientX, clientY) => {
+    const rect = fab.getBoundingClientRect();
+    startX = clientX;
+    startY = clientY;
+    origL = rect.left;
+    origT = rect.top;
+    movedDist = 0;
+    isDragging = true;
+  };
+
+  const onMove = (clientX, clientY) => {
+    if (!isDragging) return;
+    const dx = clientX - startX;
+    const dy = clientY - startY;
+    movedDist = Math.hypot(dx, dy);
+    if (movedDist > 4) {
+      const nextL = Math.max(6, Math.min(window.innerWidth - 56, origL + dx));
+      const nextT = Math.max(56, Math.min(window.innerHeight - 80, origT + dy));
+      fab.style.left = nextL + 'px';
+      fab.style.top = nextT + 'px';
+      fab.style.right = 'auto';
+      fab.style.bottom = 'auto';
+    }
+  };
+
+  const endDrag = () => {
+    if (!isDragging) return;
+    isDragging = false;
+    if (movedDist < 8) {
+      toggleAiChatbot();
+    } else {
+      const rect = fab.getBoundingClientRect();
+      try { localStorage.setItem('ddt_ai_fab_pos', JSON.stringify({ left: rect.left, top: rect.top })); } catch {}
+    }
+  };
+
+  fab.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    startDrag(t.clientX, t.clientY);
+  }, { passive: true });
+  fab.addEventListener('touchmove', e => {
+    if (!isDragging) return;
+    const t = e.touches[0];
+    onMove(t.clientX, t.clientY);
+    e.preventDefault();
+  }, { passive: false });
+  fab.addEventListener('touchend', endDrag);
+
+  fab.addEventListener('mousedown', e => { startDrag(e.clientX, e.clientY); });
+  window.addEventListener('mousemove', e => { if (isDragging) onMove(e.clientX, e.clientY); });
+  window.addEventListener('mouseup', () => { if (isDragging) endDrag(); });
+}
+
+function toggleAiChatbot(forceState) {
+  const drawer = document.getElementById('ai-chat-drawer');
+  if (!drawer) return;
+  if (typeof forceState === 'boolean') {
+    drawer.classList.toggle('open', forceState);
+  } else {
+    drawer.classList.toggle('open');
+  }
+  if (drawer.classList.contains('open')) {
+    setTimeout(() => document.getElementById('ai-chat-input')?.focus(), 120);
+  }
+}
+
+function toggleAiChatSize() {
+  const drawer = document.getElementById('ai-chat-drawer');
+  if (drawer) drawer.classList.toggle('expanded');
+}
+
+function sendQuickChatPrompt(msg) {
+  const inp = document.getElementById('ai-chat-input');
+  if (inp) inp.value = msg;
+  submitAiChatMessage(msg);
+}
+
+function handleAiChatSubmit(e) {
+  e.preventDefault();
+  const inp = document.getElementById('ai-chat-input');
+  const text = inp ? inp.value.trim() : '';
+  if (!text) return;
+  if (inp) inp.value = '';
+  submitAiChatMessage(text);
+}
+
+async function submitAiChatMessage(userText) {
+  const box = document.getElementById('ai-chat-messages');
+  if (!box) return;
+
+  const uDiv = document.createElement('div');
+  uDiv.className = 'ai-msg user';
+  uDiv.textContent = userText;
+  box.appendChild(uDiv);
+
+  const bDiv = document.createElement('div');
+  bDiv.className = 'ai-msg bot';
+  bDiv.textContent = 'Thinking...';
+  box.appendChild(bDiv);
+  box.scrollTop = box.scrollHeight;
+
+  const ctx = buildDisciplineContextSummary();
+  const offlineReply = `ನಿಮ್ಮ ಸ್ಥಿತಿ: ${ctx.split('|')[1]}. ಕೇವಲ 1 ಸಣ್ಣ ಹೆಜ್ಜೆ ತೆಗೆದುಕೊಳ್ಳಿ: ಇಂದಿನ Target ಮೇಲೆ ಈಗ 25 ನಿಮಿಷ ಫೋಕಸ್ ಮಾಡಿ!`;
+  const res = await callGeminiAI(
+    `User asks: "${userText}". User live data: ${ctx}. Give a helpful, punchy reply in 2-4 sentences (Kannada+English friendly).`,
+    'You are an inline compact Discipline & Anti-Addiction Gemini Assistant inside the user app. Be encouraging, sharp, concise.',
+    offlineReply
+  );
+
+  bDiv.textContent = res.text;
+  box.scrollTop = box.scrollHeight;
+}
+
+function onLaunchedFromAlarm(tabName) {
+  if (tabName) {
+    switchTab(tabName);
+  }
+  if (tabName === 'tasks') {
+    showToast('📝 Enter all 5 Tasks + Today Target (6) to permanently stop 9 AM alarm!');
+  }
+}
+
 // ── KEYBOARD SHORTCUTS ────────────────────────────────
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
@@ -2628,6 +3655,10 @@ document.addEventListener('keydown', e => {
     closeModal('report-modal');
     closeModal('share-modal');
     closeModal('habit-picker-modal');
+    closeModal('core5-habits-modal');
+    closeModal('sos-modal');
+    closeModal('winddown-modal');
+    toggleAiChatbot(false);
     closeSoundMenu();
     closeAchPopup();
     closeLevelUpPopup();
@@ -2664,11 +3695,17 @@ document.addEventListener('click', e => {
 // ── INIT ──────────────────────────────────────────────
 setQuote();
 renderAll();
+renderTargetOffers();
 checkProgression();
 loadAlarmSettings();
 loadSoundAndAlertToggles();
+loadGeminiAndHalfHourSettings();
+renderSettingsCore5Preview();
 renderTimeTable();
+checkMorning6Requirement(false);
 checkAndNotifyHabitsCompletion();
+syncAndroidWidget();
+initDraggableAiFab();
 fakeCompetitors = generateFakeCompetitors();
 
 // Record app opened and stop any ringing alarm on startup
@@ -2694,6 +3731,40 @@ if (typeof window !== 'undefined') {
   window.closeSoundMenu = closeSoundMenu;
   window.onSoundToggleChange = onSoundToggleChange;
 
+  window.toggleCore5Habit = toggleCore5Habit;
+  window.openCore5HabitsModal = openCore5HabitsModal;
+  window.saveCore5HabitsModal = saveCore5HabitsModal;
+  window.saveGeminiApiKey = saveGeminiApiKey;
+  window.testGeminiConnection = testGeminiConnection;
+  window.openSosModal = openSosModal;
+  window.closeSosModal = closeSosModal;
+  window.startSosTimer = startSosTimer;
+  window.fetchGeminiSosRescue = fetchGeminiSosRescue;
+  window.generateGeminiMorningPlan = generateGeminiMorningPlan;
+  window.runGeminiNightAudit = runGeminiNightAudit;
+  window.runGeminiRelapsePredictor = runGeminiRelapsePredictor;
+  window.rolloverYesterdayTasks = rolloverYesterdayTasks;
+  window.aiRebuildTimeTable = aiRebuildTimeTable;
+  window.saveHalfHourSettings = saveHalfHourSettings;
+  window.previewChimePreset = previewChimePreset;
+  window.previewTimetableMsgPreset = previewTimetableMsgPreset;
+  window.importCustomAudio = importCustomAudio;
+  window.onCustomAudioImported = onCustomAudioImported;
+  window.testWatchChimeNow = testWatchChimeNow;
+  window.testTimetable4SlotNow = testTimetable4SlotNow;
+  window.checkAndroidPopupPermission = checkAndroidPopupPermission;
+  window.openWindDownModal = openWindDownModal;
+  window.completeWindDown = completeWindDown;
+  window.exportFullBackupVault = exportFullBackupVault;
+  window.triggerImportBackupVault = triggerImportBackupVault;
+  window.onWebRestoreVaultFile = onWebRestoreVaultFile;
+  window.onBackupJsonImported = onBackupJsonImported;
+  window.toggleAiChatbot = toggleAiChatbot;
+  window.toggleAiChatSize = toggleAiChatSize;
+  window.sendQuickChatPrompt = sendQuickChatPrompt;
+  window.handleAiChatSubmit = handleAiChatSubmit;
+  window.onLaunchedFromAlarm = onLaunchedFromAlarm;
+
   window.addTimeSlot = addTimeSlot;
   window.deleteTimeSlot = deleteTimeSlot;
   window.updateSlotField = updateSlotField;
@@ -2705,18 +3776,18 @@ if (typeof window !== 'undefined') {
   window.onSlotTitleInput = onSlotTitleInput;
   window.onSlotInputBlur = onSlotInputBlur;
   window.insertHabitIntoSlot = insertHabitIntoSlot;
-  
-  // Auto-sync when tab becomes visible (e.g. switching from mobile to laptop)
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       pullFromCloud(false);
+      checkMorning6Requirement(false);
       checkAndNotifyHabitsCompletion();
+      syncAndroidWidget();
       if (window.AndroidBridge && typeof window.AndroidBridge.stopActiveAlarm === 'function') {
         window.AndroidBridge.stopActiveAlarm();
       }
     }
   });
 
-  // Pull latest cloud data on initial load
   setTimeout(() => pullFromCloud(true), 300);
 }
