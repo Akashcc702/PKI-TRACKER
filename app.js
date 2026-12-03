@@ -3586,9 +3586,6 @@ function toggleAiChatbot(forceState) {
   } else {
     drawer.classList.toggle('open');
   }
-  if (drawer.classList.contains('open')) {
-    setTimeout(() => document.getElementById('ai-chat-input')?.focus(), 120);
-  }
 }
 
 function toggleAiChatSize() {
